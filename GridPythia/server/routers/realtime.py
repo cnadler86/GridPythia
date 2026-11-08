@@ -54,6 +54,7 @@ async def dashboard_ws(websocket: WebSocket) -> None:
                     soc=s.soc,
                     mode=s.mode.value,
                     mode_name=s.mode.name,
+                    temperature_c=s.temperature_c,
                     reported_at=s.reported_at.isoformat(),
                     age_s=round(s.age_s(), 1),
                     is_fresh=s.is_fresh(max_age),

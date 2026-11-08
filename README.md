@@ -237,6 +237,12 @@ optimization:
       terminal_soc_target_percentage: 40  # Optional end-of-horizon target
       terminal_soc_penalty_eur_per_percentage_point: 0.01  # EUR per %-point; enables target in cost mode
 
+      # Optional: interpolate SoC limits by reported battery temperature (°C).
+      # Values outside the listed temperature range use the nearest endpoint.
+      # Any number of temperature: percentage pairs is supported.
+      # min_soc_percentage: {0: 35, 10: 30, 25: 15, 35: 15}
+      # max_soc_percentage: {0: 90, 10: 95, 25: 99, 35: 99}
+
   inverters:
     - device_id: "SF800Pro"
       battery_id: "AB2000X"

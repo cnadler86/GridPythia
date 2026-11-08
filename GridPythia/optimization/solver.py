@@ -180,6 +180,7 @@ class LinearOptimizer:
         prediction: PredictionData,
         *,
         soc: Mapping[str, float] | None = None,
+        soc_limits: Mapping[str, tuple[float, float]] | None = None,
         initial_modes: Mapping[str, InverterMode | int] | None = None,
         objective: OptimizationObjective | None = None,
         solver_opts: Mapping[str, Any] | None = None,
@@ -191,6 +192,7 @@ class LinearOptimizer:
             prediction: Current forecast data including timestamps.
             soc:         Per-inverter battery state-of-charge in Wh.  Falls back to
                          ``inv.battery.soc_wh`` when omitted.
+            soc_limits:  Per-inverter (minimum, maximum) SoC percentages for this solve.
             initial_modes: Per-inverter active mode at the start of the horizon.
             objective:   Override the instance-level objective for this call only.
             solver_opts: Override or extend the instance-level HiGHS options.
@@ -246,7 +248,12 @@ class LinearOptimizer:
         roll_steps = self._compute_roll_steps(prediction)
         self._log.debug("optimizer_roll_horizon", shift_steps=roll_steps, horizon_steps=prep.T)
         warm_start_plan = self._build_warm_start_plan(roll_steps)
-        self._update_runtime_parameters(prep, normalized_initial_modes, soc=soc)
+        self._update_runtime_parameters(
+            prep,
+            normalized_initial_modes,
+            soc=soc,
+            soc_limits=soc_limits,
+        )
         self._apply_warm_start_values(prep, warm_start_plan, shift_steps=roll_steps)
 
         problem = self._problems[effective_objective]
@@ -504,6 +511,8 @@ class LinearOptimizer:
         self._pv_external_param = cp.Parameter(self._T, nonneg=True, name="pv_pred_external")
 
         self._soc_init_params: dict[str, cp.Parameter] = {}
+        self._soc_min_params: dict[str, cp.Parameter] = {}
+        self._soc_max_params: dict[str, cp.Parameter] = {}
         self._init_mode_ch_params: dict[str, cp.Parameter] = {}
         self._init_mode_dc_params: dict[str, cp.Parameter] = {}
 
@@ -652,6 +661,7 @@ class LinearOptimizer:
         prep: _PreparedInputs,
         initial_modes: Mapping[str, InverterMode],
         soc: Mapping[str, float] | None = None,
+        soc_limits: Mapping[str, tuple[float, float]] | None = None,
     ) -> None:
         self._load_param.value = prep.load_wh
         self._price_param.value = prep.price
@@ -666,12 +676,28 @@ class LinearOptimizer:
             if inv_id in self._soc_init_params:
                 if inv.battery is None:
                     self._soc_init_params[inv_id].value = 0.0
-                elif soc is not None and inv_id in soc:
-                    self._soc_init_params[inv_id].value = float(
-                        np.clip(soc[inv_id], inv.battery.min_soc_wh, inv.battery.max_soc_wh)
-                    )
                 else:
-                    self._soc_init_params[inv_id].value = float(inv.battery.soc_wh)
+                    battery = inv.battery
+                    min_pct, max_pct = (
+                        soc_limits[inv_id]
+                        if soc_limits is not None and inv_id in soc_limits
+                        else (battery.min_soc_percentage, battery.max_soc_percentage)
+                    )
+                    if not 0 <= min_pct <= max_pct <= 100:
+                        raise ValueError(
+                            f"Invalid SoC limits for inverter '{inv_id}': "
+                            f"minimum={min_pct}, maximum={max_pct}"
+                        )
+                    min_soc_wh = min_pct / 100.0 * battery.capacity_wh
+                    max_soc_wh = max_pct / 100.0 * battery.capacity_wh
+                    self._soc_min_params[inv_id].value = min_soc_wh
+                    self._soc_max_params[inv_id].value = max_soc_wh
+                    initial_soc_wh = (
+                        soc[inv_id] if soc is not None and inv_id in soc else battery.soc_wh
+                    )
+                    self._soc_init_params[inv_id].value = float(
+                        np.clip(initial_soc_wh, min_soc_wh, max_soc_wh)
+                    )
 
             init_mode = initial_modes.get(inv_id, InverterMode.IDLE)
             init_ch, init_dc = self._mode_flags(init_mode)
@@ -704,7 +730,7 @@ class LinearOptimizer:
             if inv.battery is not None and inv.device_id in self._pv_params:
                 bat = inv.battery
                 soc_init = float(self._soc_init_params[inv.device_id].value or bat.soc_wh)
-                headroom_wh = max(bat.max_soc_wh - soc_init, 0.0)
+                headroom_wh = max(self._soc_max_params[inv.device_id].value - soc_init, 0.0)
                 eta_buf = bat.charging_efficiency / inv.parameters.dc_to_ac_efficiency
                 headroom_ac = headroom_wh / max(eta_buf, 1e-9)
                 pv_arr = prep.pv_by_source.get(inv.device_id, np.zeros(prep.T, dtype=float))
@@ -842,7 +868,7 @@ class LinearOptimizer:
                 if inv.battery is not None and inv.device_id in self._soc_init_params:
                     bat = inv.battery
                     soc0 = float(self._soc_init_params[inv.device_id].value or bat.soc_wh)
-                    headroom_wh = max(bat.max_soc_wh - soc0, 0.0)
+                    headroom_wh = max(self._soc_max_params[inv.device_id].value - soc0, 0.0)
                     eta_buf = bat.charging_efficiency / inv.parameters.dc_to_ac_efficiency
                     headroom_ac = headroom_wh / max(eta_buf, 1e-9)
                     buf_val = np.minimum(pv_ac_val, headroom_ac)
@@ -1010,6 +1036,10 @@ class LinearOptimizer:
             soc = cp.Variable(T, nonneg=True, name=f"soc_{inv_id}")
             soc_init_param = cp.Parameter(nonneg=True, name=f"soc_init_{inv_id}")
             self._soc_init_params[inv_id] = soc_init_param
+            min_soc_param = cp.Parameter(nonneg=True, name=f"min_soc_{inv_id}")
+            max_soc_param = cp.Parameter(nonneg=True, name=f"max_soc_{inv_id}")
+            self._soc_min_params[inv_id] = min_soc_param
+            self._soc_max_params[inv_id] = max_soc_param
 
             eta_c_ac = inv.parameters.ac_to_dc_efficiency * bat.charging_efficiency
             eta_c_pv = bat.charging_efficiency
@@ -1042,10 +1072,10 @@ class LinearOptimizer:
 
             if _is_active_self is not None:
                 self._constraints.append(
-                    p_dc / eta_d + _act_wh_self_bat * _is_active_self <= start_soc - bat.min_soc_wh
+                    p_dc / eta_d + _act_wh_self_bat * _is_active_self <= start_soc - min_soc_param
                 )
             else:
-                self._constraints.append(p_dc / eta_d <= start_soc - bat.min_soc_wh)
+                self._constraints.append(p_dc / eta_d <= start_soc - min_soc_param)
 
             # RLT strengthening cuts for semi-continuous min-power constraints.
             # Derived by substituting p_dc >= min_dc * mode_dc into the SoC discharge
@@ -1061,16 +1091,16 @@ class LinearOptimizer:
                         self._constraints.append(
                             mode_dc_activity * (_min_dc_wh_rlt / eta_d + _act_wh_self_bat)
                             + _act_wh_self_bat * mode_ch_activity
-                            <= start_soc - bat.min_soc_wh
+                            <= start_soc - min_soc_param
                         )
                     else:
                         self._constraints.append(
                             mode_dc_activity * (_min_dc_wh_rlt / eta_d + _act_wh_self_bat)
-                            <= start_soc - bat.min_soc_wh
+                            <= start_soc - min_soc_param
                         )
                 else:
                     self._constraints.append(
-                        mode_dc_activity * _min_dc_wh_rlt / eta_d <= start_soc - bat.min_soc_wh
+                        mode_dc_activity * _min_dc_wh_rlt / eta_d <= start_soc - min_soc_param
                     )
             # RLT cut for min charge: mode_ch * min_ch * eta_c_ac <= SoC headroom
             # (Commented out: in practice this cut interacts poorly with presolve
@@ -1095,7 +1125,7 @@ class LinearOptimizer:
             eta_buf = bat.charging_efficiency / inv.parameters.dc_to_ac_efficiency
             self._constraints.append(
                 p_ch * eta_c_ac + pv_to_bat * eta_c_pv + pv_ac_buffered * eta_buf
-                <= bat.max_soc_wh - start_soc
+                <= max_soc_param - start_soc
             )
 
             # Physical model: PV is passively coupled to the battery DC bus.
@@ -1105,7 +1135,7 @@ class LinearOptimizer:
             # AC + PV charging never overfills the battery.
 
             self._constraints.append(soc == start_soc + battery_net_flow_wh)
-            self._constraints.extend([soc >= bat.min_soc_wh, soc <= bat.max_soc_wh])
+            self._constraints.extend([soc >= min_soc_param, soc <= max_soc_param])
 
             target_soc_pct = bat.parameters.terminal_soc_target_percentage
             terminal_soc_penalty_eur_per_pct = (

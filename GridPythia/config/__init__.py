@@ -8,7 +8,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
-from GridPythia.config.optimization import OptimizationConfig
+from GridPythia.config.optimization import OptimizationConfig, resolve_soc_limit
 from GridPythia.config.prediction import PredictionConfig
 from GridPythia.config.server import ServerConfig
 
@@ -85,8 +85,8 @@ def config_log_summary(
                     "device_id": battery.device_id,
                     "capacity_wh": battery.capacity_wh,
                     "initial_soc_pct": battery.initial_soc_percentage,
-                    "min_soc_pct": battery.min_soc_percentage,
-                    "max_soc_pct": battery.max_soc_percentage,
+                    "min_soc_pct": resolve_soc_limit(battery.min_soc_percentage),
+                    "max_soc_pct": resolve_soc_limit(battery.max_soc_percentage),
                     "max_charge_power_w": battery.max_charge_power_w,
                     "max_discharge_power_w": battery.max_discharge_power_w,
                 }

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import GridPythia.server.state as state
+from GridPythia.config.optimization import resolve_soc_limit
 from GridPythia.server import services
 from GridPythia.server.models import (
     AppConfigResponse,
@@ -58,8 +59,8 @@ async def get_app_config() -> AppConfigResponse:
     batteries = [
         BatteryInfo(
             device_id=b.device_id,
-            min_soc_percentage=b.min_soc_percentage,
-            max_soc_percentage=b.max_soc_percentage,
+            min_soc_percentage=resolve_soc_limit(b.min_soc_percentage),
+            max_soc_percentage=resolve_soc_limit(b.max_soc_percentage),
             initial_soc_percentage=b.initial_soc_percentage,
             capacity_wh=float(b.capacity_wh),
         )

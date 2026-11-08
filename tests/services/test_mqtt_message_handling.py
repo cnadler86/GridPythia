@@ -52,8 +52,32 @@ class TestInverterStatusParsing:
             )
             gateway._on_message(None, None, msg)
             mock_state.coordinator.update_status.assert_called_once_with(
-                "inv1", soc=65.0, mode=1
+                "inv1", soc=65.0, mode=1, temperature_c=None
             )
+
+    def test_temperature_is_forwarded_to_coordinator(self, gateway):
+        with patch("GridPythia.server.mqtt_gateway.state") as mock_state:
+            mock_state.coordinator = MagicMock()
+            msg = _make_msg(
+                "gridpythia/inverters/inv1/status",
+                json.dumps({"soc": 65.0, "mode": 1, "temperature_c": 8.5}),
+            )
+            gateway._on_message(None, None, msg)
+
+            mock_state.coordinator.update_status.assert_called_once_with(
+                "inv1", soc=65.0, mode=1, temperature_c=8.5
+            )
+
+    def test_non_finite_temperature_is_rejected(self, gateway):
+        with patch("GridPythia.server.mqtt_gateway.state") as mock_state:
+            mock_state.coordinator = MagicMock()
+            msg = _make_msg(
+                "gridpythia/inverters/inv1/status",
+                json.dumps({"soc": 65.0, "temperature_c": float("inf")}),
+            )
+            gateway._on_message(None, None, msg)
+
+            mock_state.coordinator.update_status.assert_not_called()
 
     def test_missing_soc_field_is_rejected(self, gateway):
         with patch("GridPythia.server.mqtt_gateway.state") as mock_state:
@@ -133,7 +157,7 @@ class TestInverterStatusParsing:
             )
             gateway._on_message(None, None, msg)
             mock_state.coordinator.update_status.assert_called_once_with(
-                "inv1", soc=42.0, mode=0
+                "inv1", soc=42.0, mode=0, temperature_c=None
             )
 
     def test_wrong_topic_prefix_ignored(self, gateway):

@@ -43,8 +43,8 @@ class Battery:
     def _setup(self) -> None:
         """Sets up the battery parameters based on provided parameters."""
         self.capacity_wh = self.parameters.capacity_wh
-        self.min_soc_percentage = self.parameters.min_soc_percentage
-        self.max_soc_percentage = self.parameters.max_soc_percentage
+        self.min_soc_percentage = self.parameters.min_soc_at_temperature()
+        self.max_soc_percentage = self.parameters.max_soc_at_temperature()
         self.charging_efficiency = self.parameters.charging_efficiency
         self.discharging_efficiency = self.parameters.discharging_efficiency
 

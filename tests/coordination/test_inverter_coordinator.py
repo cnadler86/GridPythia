@@ -52,11 +52,28 @@ class TestInverterCoordinator:
 
     def test_update_and_read(self):
         coord = InverterCoordinator(max_age_s=300)
-        coord.update_status("inv1", soc=75.0, mode=InverterMode.DISCHARGE)
+        coord.update_status(
+            "inv1",
+            soc=75.0,
+            mode=InverterMode.DISCHARGE,
+            temperature_c=12.5,
+        )
         state = coord.get_state("inv1")
         assert state is not None
         assert state.soc == 75.0
         assert state.mode == InverterMode.DISCHARGE
+        assert state.temperature_c == 12.5
+
+    def test_temperature_is_optional_for_legacy_status_reports(self):
+        coord = InverterCoordinator()
+        state = coord.update_status("inv1", soc=50.0)
+
+        assert state.temperature_c is None
+
+    def test_non_finite_temperature_raises(self):
+        coord = InverterCoordinator()
+        with pytest.raises(ValueError, match="temperature_c must be finite"):
+            coord.update_status("inv1", soc=50.0, temperature_c=float("nan"))
 
     def test_fresh_after_update(self):
         coord = InverterCoordinator(max_age_s=300)

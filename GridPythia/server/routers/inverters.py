@@ -1,6 +1,6 @@
 """Inverter status endpoints.
 
-POST /api/inverters/{device_id}/status   – report current SoC and mode
+POST /api/inverters/{device_id}/status   – report current SoC, mode and battery temperature
 GET  /api/inverters/status               – list all known inverter states
 """
 
@@ -25,7 +25,7 @@ _MODE_NAMES: dict[int, str] = {m.value: m.name for m in InverterMode}
 async def report_inverter_status(
     device_id: str, req: InverterStatusRequest
 ) -> InverterStatusResponse:
-    """Report the current state-of-charge and mode for one inverter.
+    """Report the current state-of-charge, mode and battery temperature.
 
     Call this whenever the inverter publishes a new status (e.g. every minute
     from your MQTT bridge or home-automation system).  The server uses the most
@@ -52,6 +52,7 @@ async def report_inverter_status(
         device_id=device_id,
         soc=req.soc,
         mode=req.mode,
+        temperature_c=req.temperature_c,
     )
 
     max_age = cfg.server.inverter_status_max_age_s
@@ -60,6 +61,7 @@ async def report_inverter_status(
         soc=inv_state.soc,
         mode=inv_state.mode.value,
         mode_name=inv_state.mode.name,
+        temperature_c=inv_state.temperature_c,
         reported_at=inv_state.reported_at.isoformat(),
         age_s=round(inv_state.age_s(), 1),
         is_fresh=inv_state.is_fresh(max_age),
@@ -88,6 +90,7 @@ async def get_all_inverter_status() -> list[InverterStatusResponse]:
                 soc=inv_state.soc,
                 mode=inv_state.mode.value,
                 mode_name=inv_state.mode.name,
+                temperature_c=inv_state.temperature_c,
                 reported_at=inv_state.reported_at.isoformat(),
                 age_s=round(inv_state.age_s(), 1),
                 is_fresh=inv_state.is_fresh(max_age),

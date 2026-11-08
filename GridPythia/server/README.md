@@ -191,7 +191,8 @@ Content-Type: application/json
 
 {
   "soc": 63.5,
-  "mode": 0
+  "mode": 0,
+  "temperature_c": 10.0
 }
 ```
 
@@ -199,6 +200,10 @@ Content-Type: application/json
 | ------- | ------ | ---------- | ----------- |
 | `soc` | float | ✅ | Battery SoC in % `[0–100]` |
 | `mode` | int | — | Active mode (default `0` = IDLE). See [Inverter modes](#inverter-modes). |
+| `temperature_c` | float | — | Battery temperature in °C; used to resolve temperature-dependent SoC limits. |
+
+Existing clients may omit `temperature_c`. For temperature lookup tables, a report
+without a temperature uses the first (lowest-temperature) configured point.
 
 ### Response `200 OK`
 
@@ -207,12 +212,15 @@ Content-Type: application/json
   "device_id": "SF800Pro",
   "soc": 63.5,
   "mode": 0,
+  "temperature_c": 10.0,
   "mode_name": "IDLE",
   "reported_at": "2026-04-23T14:07:00+02:00",
   "age_s": 0.1,
   "is_fresh": true
 }
 ```
+
+The same `temperature_c` field can be included in inverter status MQTT payloads.
 
 `is_fresh` is `true` when `age_s` ≤ `server.inverter_status_max_age_s`.
 When `is_fresh` is `false` for any optimisable inverter, the `POST /api/optimize`

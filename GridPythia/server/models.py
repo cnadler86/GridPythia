@@ -24,6 +24,11 @@ class InverterStatusRequest(BaseModel):
 
     soc: float = Field(..., ge=0.0, le=100.0, description="Battery state-of-charge in %")
     mode: int = Field(0, ge=0, le=4, description="Active InverterMode (0=IDLE … 4=AC_CHARGE_ZFI)")
+    temperature_c: float | None = Field(
+        None,
+        allow_inf_nan=False,
+        description="Battery temperature in degrees Celsius",
+    )
 
 
 class InverterStatusResponse(BaseModel):
@@ -33,6 +38,7 @@ class InverterStatusResponse(BaseModel):
     soc: float
     mode: int
     mode_name: str
+    temperature_c: float | None = None
     reported_at: str  # ISO 8601
     age_s: float
     is_fresh: bool

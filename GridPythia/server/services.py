@@ -24,6 +24,7 @@ from structlog import get_logger
 
 import GridPythia.server.state as state
 from GridPythia.config import AppConfig, config_log_summary
+from GridPythia.coordination.inverter_coordinator import InverterCoordinator
 from GridPythia.optimization.solution import OptimizationObjective
 from GridPythia.optimization.solver import LinearOptimizer
 from GridPythia.optimization.terminal_soc import TerminalSoCMode
@@ -405,6 +406,7 @@ def set_cached_solution(solution_dict: dict) -> None:
 def soc_overrides_wh_for_solver(
     optimizer: LinearOptimizer,
     battery_soc_pct_overrides: dict[str, float],
+    soc_limits_pct: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, float]:
     """Map ``battery_id → %`` overrides to ``inverter_id → Wh`` for the solver.
 
@@ -422,16 +424,41 @@ def soc_overrides_wh_for_solver(
         if bat_id not in battery_soc_pct_overrides:
             continue
         raw_pct = float(battery_soc_pct_overrides[bat_id])
+        min_pct, max_pct = (
+            soc_limits_pct[inv.device_id]
+            if soc_limits_pct is not None and inv.device_id in soc_limits_pct
+            else (inv.battery.min_soc_percentage, inv.battery.max_soc_percentage)
+        )
         pct = float(
-            np.clip(raw_pct, inv.battery.min_soc_percentage, inv.battery.max_soc_percentage)
+            np.clip(raw_pct, min_pct, max_pct)
         )
         result[inv.device_id] = (pct / 100.0) * float(inv.battery.capacity_wh)
     return result
 
 
+def soc_limits_pct_for_solver(
+    optimizer: LinearOptimizer,
+    coordinator: InverterCoordinator,
+) -> dict[str, tuple[float, float]]:
+    """Resolve each battery's SoC limits using its latest reported temperature."""
+    limits: dict[str, tuple[float, float]] = {}
+    for inv in optimizer.inverters:
+        if inv.battery is None:
+            continue
+        inverter_state = coordinator.get_state(inv.device_id)
+        temperature_c = inverter_state.temperature_c if inverter_state is not None else None
+        parameters = inv.battery.parameters
+        limits[inv.device_id] = (
+            parameters.min_soc_at_temperature(temperature_c),
+            parameters.max_soc_at_temperature(temperature_c),
+        )
+    return limits
+
+
 def cap_runtime_soc_wh_for_solver(
     optimizer: LinearOptimizer,
     runtime_soc_wh: dict[str, float],
+    soc_limits_pct: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, float]:
     """Clamp runtime SoC overrides (Wh) to each inverter battery limits.
 
@@ -448,7 +475,14 @@ def cap_runtime_soc_wh_for_solver(
         raw = runtime_soc_wh.get(inv.device_id)
         if raw is None:
             continue
-        capped[inv.device_id] = float(np.clip(raw, inv.battery.min_soc_wh, inv.battery.max_soc_wh))
+        min_pct, max_pct = (
+            soc_limits_pct[inv.device_id]
+            if soc_limits_pct is not None and inv.device_id in soc_limits_pct
+            else (inv.battery.min_soc_percentage, inv.battery.max_soc_percentage)
+        )
+        min_wh = min_pct / 100.0 * inv.battery.capacity_wh
+        max_wh = max_pct / 100.0 * inv.battery.capacity_wh
+        capped[inv.device_id] = float(np.clip(raw, min_wh, max_wh))
     return capped
 
 
@@ -759,9 +793,16 @@ async def run_optimization_cycle(
     )
 
     # ── SoC and initial modes ─────────────────────────────────────────
+    soc_limits_pct = soc_limits_pct_for_solver(optimizer, state.coordinator)
     soc_wh = state.coordinator.get_soc_overrides_wh(optimizer.inverters)
-    soc_wh.update(soc_overrides_wh_for_solver(optimizer, battery_soc_overrides or {}))
-    soc_wh = cap_runtime_soc_wh_for_solver(optimizer, soc_wh)
+    soc_wh.update(
+        soc_overrides_wh_for_solver(
+            optimizer,
+            battery_soc_overrides or {},
+            soc_limits_pct=soc_limits_pct,
+        )
+    )
+    soc_wh = cap_runtime_soc_wh_for_solver(optimizer, soc_wh, soc_limits_pct=soc_limits_pct)
 
     initial_modes = state.coordinator.get_initial_modes(optimizer.inverters)
     if initial_modes_overrides:
@@ -782,6 +823,7 @@ async def run_optimization_cycle(
         start=start.isoformat(),
         end=end.isoformat(),
         soc_wh={k: round(v, 1) for k, v in soc_wh.items()},
+        soc_limits_pct=soc_limits_pct,
         initial_modes={k: v.name for k, v in initial_modes.items()},
     )
 
@@ -795,6 +837,7 @@ async def run_optimization_cycle(
             optimizer=optimizer,
             dt_hours=dt_hours,
             soc=soc_wh or None,
+            soc_limits=soc_limits_pct or None,
             initial_modes=initial_modes or None,
             solver_opts=solver_opts,
             objective=objective,

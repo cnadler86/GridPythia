@@ -713,6 +713,32 @@ class TestBatteryBoundaryConditions:
         assert plan["discharge_ac_wh"][0] == pytest.approx(0.0, abs=1e-6)
         assert float(sol.result.battery_wh_per_dt["hybrid_min"][0]) == pytest.approx(200.0, abs=1.0)
 
+    def test_runtime_soc_limits_override_configured_bounds(self) -> None:
+        """Per-solve SoC parameters enforce temperature-resolved battery limits."""
+        inv = _make_boundary_inverter(
+            device_id="hybrid_runtime_limits",
+            zero_feed_in=True,
+            has_pv=False,
+            initial_soc_percentage=50,
+            min_soc_percentage=0,
+            max_soc_percentage=100,
+        )
+        prediction = _make_prediction(load_w=[800.0], price_eur_wh=[0.00090])
+
+        optimizer = LinearOptimizer([inv])
+        solution = optimizer.solve(
+            prediction,
+            soc={"hybrid_runtime_limits": 100.0},
+            soc_limits={"hybrid_runtime_limits": (30, 80)},
+        )
+
+        plan = solution.inverter_plans[0]
+        assert plan.battery_soc_wh is not None
+        assert optimizer._soc_min_params["hybrid_runtime_limits"].value == pytest.approx(300.0)
+        assert optimizer._soc_max_params["hybrid_runtime_limits"].value == pytest.approx(800.0)
+        assert optimizer._soc_init_params["hybrid_runtime_limits"].value == pytest.approx(300.0)
+        assert float(plan.battery_soc_wh[0]) >= 300.0
+
 
 # ---------------------------------------------------------------------------
 # TestModeSwitchCosts – switching-penalty decisions

@@ -166,6 +166,8 @@ class MqttGateway:
         try:
             soc = float(payload["soc"])
             mode = int(payload.get("mode", 0))
+            temperature_raw = payload.get("temperature_c")
+            temperature_c = float(temperature_raw) if temperature_raw is not None else None
         except (TypeError, ValueError) as exc:
             logger.warning("mqtt_invalid_values", topic=topic_str, error=str(exc))
             return
@@ -178,9 +180,24 @@ class MqttGateway:
             logger.warning("mqtt_mode_out_of_range", topic=topic_str, mode=mode)
             return
 
+        if temperature_c is not None and not isfinite(temperature_c):
+            logger.warning("mqtt_invalid_temperature", topic=topic_str, temperature_c=temperature_c)
+            return
+
         try:
-            state.coordinator.update_status(device_id, soc=soc, mode=mode)
-            logger.info("mqtt_inverter_status", device_id=device_id, soc=soc, mode=mode)
+            state.coordinator.update_status(
+                device_id,
+                soc=soc,
+                mode=mode,
+                temperature_c=temperature_c,
+            )
+            logger.info(
+                "mqtt_inverter_status",
+                device_id=device_id,
+                soc=soc,
+                mode=mode,
+                temperature_c=temperature_c,
+            )
         except ValueError as exc:
             logger.warning("mqtt_coordinator_error", device_id=device_id, error=str(exc))
 

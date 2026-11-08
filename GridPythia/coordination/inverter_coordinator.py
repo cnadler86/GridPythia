@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from math import floor
+from math import floor, isfinite
 from typing import TYPE_CHECKING
 
 from structlog import get_logger
@@ -33,6 +33,7 @@ class InverterState:
     soc: float  # 0–100 %
     mode: InverterMode
     reported_at: datetime  # timezone-aware
+    temperature_c: float | None = None
 
     def age_s(self, now: datetime | None = None) -> float:
         """Seconds since this state was reported."""
@@ -75,6 +76,7 @@ class InverterCoordinator:
         mode: InverterMode | int = InverterMode.IDLE,
         *,
         reported_at: datetime | None = None,
+        temperature_c: float | None = None,
     ) -> InverterState:
         """Record a new status report for *device_id*.
 
@@ -83,6 +85,7 @@ class InverterCoordinator:
             soc:         State-of-charge in percent [0–100].
             mode:        Active :class:`InverterMode` (or its int value).
             reported_at: Timestamp; defaults to ``datetime.now(UTC)``.
+            temperature_c: Battery temperature in degrees Celsius, when available.
 
         Returns:
             The stored :class:`InverterState`.
@@ -92,10 +95,24 @@ class InverterCoordinator:
         ts = reported_at or datetime.now(tz=timezone.utc)
         if ts.tzinfo is None:
             raise ValueError("reported_at must be timezone-aware")
+        if temperature_c is not None and not isfinite(temperature_c):
+            raise ValueError(f"temperature_c must be finite, got {temperature_c!r}")
         m = mode if isinstance(mode, InverterMode) else InverterMode(int(mode))
-        state = InverterState(device_id=device_id, soc=soc, mode=m, reported_at=ts)
+        state = InverterState(
+            device_id=device_id,
+            soc=soc,
+            mode=m,
+            reported_at=ts,
+            temperature_c=temperature_c,
+        )
         self._states[device_id] = state
-        logger.debug("inverter_status_updated", device_id=device_id, soc=soc, mode=m.name)
+        logger.debug(
+            "inverter_status_updated",
+            device_id=device_id,
+            soc=soc,
+            mode=m.name,
+            temperature_c=temperature_c,
+        )
         return state
 
     # ── State queries ──────────────────────────────────────────────────

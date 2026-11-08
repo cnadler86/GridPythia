@@ -65,6 +65,7 @@ async def run_optimization(
     dt_hours: float,
     *,
     soc: Mapping[str, float] | None = None,
+    soc_limits: Mapping[str, tuple[float, float]] | None = None,
     initial_modes: Mapping[str, InverterMode | int] | None = None,
     solver_opts: Mapping[str, Any] | None = None,
     objective: OptimizationObjective | None = None,
@@ -153,6 +154,7 @@ async def run_optimization(
         lambda: optimizer.solve(
             solver_pdata,
             soc=dict(soc) if soc else None,
+            soc_limits=dict(soc_limits) if soc_limits else None,
             initial_modes=dict(initial_modes) if initial_modes else None,
             objective=objective,
             solver_opts=dict(solver_opts) if solver_opts else None,
