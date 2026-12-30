@@ -32,7 +32,7 @@ import signal
 import subprocess
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from structlog import get_logger
 
@@ -99,13 +99,47 @@ class AutoUpdater:
         Returns ``True`` when an update was applied and a restart requested.
         Safe to call repeatedly; performs at most one real check per day (UTC).
         """
+        result = await self.run_update(force=False, defer_restart_s=0.0)
+        return bool(result["updated"])
+
+    async def run_update(
+        self,
+        *,
+        force: bool = False,
+        defer_restart_s: float = 0.0,
+    ) -> dict[str, Any]:
+        """Run an update check and apply any available update.
+
+        Args:
+            force: Bypass the once-per-day rate limit (used by manual UI triggers).
+            defer_restart_s: Delay ``SIGTERM`` so an HTTP response can finish sending.
+
+        Returns:
+            Structured status payload suitable for API responses.
+        """
+        base: dict[str, Any] = {
+            "updated": False,
+            "restarting": False,
+            "ref": None,
+            "mode": self.mode.value,
+            "branch": self._branch,
+        }
+
         if self.mode is UpdateMode.OFF:
-            return False
+            return {
+                **base,
+                "status": "disabled",
+                "message": "Auto-update mode is 'off'. Switch to 'master' or 'release' and save first.",
+            }
 
         today = datetime.now(timezone.utc).date()
-        if self._last_check_date == today:
+        if not force and self._last_check_date == today:
             logger.debug("updater_already_checked_today", date=str(today))
-            return False
+            return {
+                **base,
+                "status": "rate_limited",
+                "message": f"Already checked for updates today ({today.isoformat()}).",
+            }
         self._last_check_date = today
 
         try:
@@ -114,36 +148,72 @@ class AutoUpdater:
             logger.warning(
                 "updater_repo_open_failed", repo_path=str(self._repo_path), error=str(exc)
             )
-            return False
+            return {
+                **base,
+                "status": "error",
+                "message": f"Cannot open git repository: {exc}",
+            }
 
         try:
             await asyncio.to_thread(self._do_fetch, repo)
         except Exception as exc:  # noqa: BLE001
             logger.warning("updater_fetch_failed", error=str(exc))
-            return False
+            return {
+                **base,
+                "status": "error",
+                "message": f"Git fetch failed: {exc}",
+            }
 
         if not self._is_on_expected_branch(repo):
-            return False
+            return {
+                **base,
+                "status": "skipped",
+                "message": f"Repository is not on expected branch '{self._branch}'.",
+            }
 
         has_update, ref = self._detect_update(repo)
         if not has_update:
             logger.info("updater_no_update", mode=self.mode.value)
-            return False
+            return {
+                **base,
+                "status": "up_to_date",
+                "message": "Already up to date.",
+            }
 
         logger.info("updater_applying", ref=ref, mode=self.mode.value)
         try:
             await asyncio.to_thread(self._apply_update, repo, ref)
         except Exception as exc:  # noqa: BLE001
             logger.error("updater_apply_failed", ref=ref, error=str(exc))
-            return False
+            return {
+                **base,
+                "status": "error",
+                "ref": ref,
+                "message": f"Failed to apply update '{ref}': {exc}",
+            }
 
         dep_ok = await asyncio.to_thread(self._sync_dependencies)
         if not dep_ok:
             logger.warning("updater_dep_sync_failed_restarting_anyway")
 
-        logger.info("updater_restart_requested", pid=os.getpid())
-        self._request_restart()
-        return True
+        logger.info(
+            "updater_restart_requested",
+            pid=os.getpid(),
+            defer_restart_s=defer_restart_s,
+        )
+        if defer_restart_s > 0.0:
+            asyncio.get_running_loop().call_later(defer_restart_s, self._request_restart)
+        else:
+            self._request_restart()
+
+        return {
+            **base,
+            "status": "updating",
+            "updated": True,
+            "restarting": True,
+            "ref": ref,
+            "message": f"Update '{ref}' installed. Server is restarting.",
+        }
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 

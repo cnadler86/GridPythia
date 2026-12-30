@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en" data-title-key="cfg.page_title">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'dark' || saved === 'light') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>Configuration | GridPythia</title>
+  <link rel="stylesheet" href="/styles/app.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden" data-i18n="common.skip">Skip to main content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="/">
+        <span aria-hidden="true">⚡</span>
+        <span>GridPythia</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <span aria-hidden="true">☰</span>
+          <span data-i18n="common.menu">Menu</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="/" data-i18n="nav.dashboard">Dashboard</a></li>
+          <li><a href="/config" aria-current="page" data-i18n="nav.config">Configuration</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-meta">
+        <button
+          type="button"
+          id="lang-toggle"
+          class="header-icon-btn"
+          aria-label="Switch language (DE)"
+        >EN</button>
+        <button
+          type="button"
+          id="theme-toggle"
+          class="header-icon-btn theme-toggle"
+          aria-label="Toggle color theme"
+        >
+          <span class="icon-sun" aria-hidden="true">☀</span>
+          <span class="icon-moon" aria-hidden="true">☾</span>
+          <span class="visually-hidden icon-sun" data-i18n="common.toggle_light">Switch to light theme</span>
+          <span class="visually-hidden icon-moon" data-i18n="common.toggle_dark">Switch to dark theme</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="page-main">
+    <div>
+      <h1 data-i18n="cfg.title">GridPythia Configuration</h1>
+      <p class="muted" data-i18n="cfg.subtitle">Full config.yaml management with validation, preview, and hot reload.</p>
+    </div>
+
+    <div id="restart-banner" class="banner warn" role="status" hidden>
+      <span aria-hidden="true">⚠</span>
+      <span id="restart-banner-text"></span>
+    </div>
+
+    <div id="error-summary" class="banner err" role="alert" tabindex="-1" hidden>
+      <span aria-hidden="true">❌</span>
+      <div>
+        <strong data-i18n="cfg.error_summary">Please review the highlighted fields:</strong>
+        <ul id="error-summary-list" class="banner-list"></ul>
+      </div>
+    </div>
+
+    <div class="config-layout">
+      <aside class="config-sidebar" aria-label="Configuration sections">
+        <nav aria-label="Section links">
+          <ul class="config-nav-list">
+            <li><a href="#prediction" aria-current="location" data-i18n="cfg.nav_prediction">Predictions</a></li>
+            <li><a href="#optimization" data-i18n="cfg.nav_optimization">Optimization</a></li>
+            <li><a href="#batteries" data-i18n="cfg.nav_batteries">Batteries</a></li>
+            <li><a href="#inverters" data-i18n="cfg.nav_inverters">Inverters</a></li>
+            <li><a href="#server" data-i18n="cfg.nav_server">Server &amp; MQTT</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <form id="config-form" class="config-form" novalidate aria-labelledby="cfg-form-heading">
+        <span id="cfg-form-heading" class="visually-hidden" data-i18n="cfg.title">GridPythia Configuration</span>
+
+        <!-- ── Section 1: Prediction ─────────────────────────────────────── -->
+        <section id="prediction" class="card config-section">
+          <div class="section-head">
+            <h2 data-i18n="cfg.sec_prediction">Predictions (prediction)</h2>
+          </div>
+
+          <fieldset>
+            <legend class="subsection-title" data-i18n="cfg.sub_location">Location &amp; Horizon</legend>
+            <div class="field-grid">
+              <div class="field">
+                <label for="pred-lat" data-i18n="cfg.latitude">Latitude</label>
+                <input type="number" id="pred-lat" name="pred_lat" step="any" min="-90" max="90" required data-error="err-pred-lat">
+                <span id="err-pred-lat" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+              </div>
+              <div class="field">
+                <label for="pred-lon" data-i18n="cfg.longitude">Longitude</label>
+                <input type="number" id="pred-lon" name="pred_lon" step="any" min="-180" max="180" required data-error="err-pred-lon">
+                <span id="err-pred-lon" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+              </div>
+              <div class="field">
+                <label for="pred-horizon" data-i18n="cfg.horizon">Horizon [h]</label>
+                <input type="number" id="pred-horizon" name="pred_horizon" step="any" min="0.25" max="168" required data-error="err-pred-horizon">
+                <span id="err-pred-horizon" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+              </div>
+              <div class="field">
+                <label for="pred-dt" data-i18n="cfg.dt_hours">Time step [h]</label>
+                <span id="hint-pred-dt" class="hint" data-i18n="cfg.dt_hint">0.25 = 15 min, 0.5 = 30 min, 1.0 = 60 min</span>
+                <input type="number" id="pred-dt" name="pred_dt" step="any" min="0.05" max="24" required list="dt-options" aria-describedby="hint-pred-dt" data-error="err-pred-dt">
+                <datalist id="dt-options">
+                  <option value="0.25"></option>
+                  <option value="0.5"></option>
+                  <option value="1"></option>
+                </datalist>
+                <span id="err-pred-dt" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="accordion-group">
+            <!-- Electricity Price -->
+            <details class="panel" open>
+              <summary data-i18n="cfg.sub_elecprice">Electricity price (electricprice)</summary>
+              <div class="panel-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="ep-provider" data-i18n="cfg.provider">Provider</label>
+                    <select id="ep-provider" name="ep_provider">
+                      <option value="EnergyCharts">EnergyCharts</option>
+                      <option value="EpexPredictor">EpexPredictor</option>
+                      <option value="Fixed">Fixed</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="ep-charges" id="ep-charges-label" data-i18n="cfg.charges_kwh_spot">Additional charges [EUR/kWh]</label>
+                    <span id="ep-charges-hint" class="hint" data-i18n="cfg.charges_hint_spot">Added on top of dynamic spot prices.</span>
+                    <input type="number" id="ep-charges" name="ep_charges" step="any" min="0" required aria-describedby="ep-charges-hint" data-error="err-ep-charges">
+                    <span id="err-ep-charges" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="ep-vat" data-i18n="cfg.vat_rate">VAT rate (vat_rate)</label>
+                    <span id="hint-ep-vat" class="hint" data-i18n="cfg.vat_hint">Decimal ratio, e.g. 0.19 for 19%.</span>
+                    <input type="number" id="ep-vat" name="ep_vat" step="any" min="0" required aria-describedby="hint-ep-vat" data-error="err-ep-vat">
+                    <span id="err-ep-vat" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="ep-ttl" data-i18n="cfg.cache_ttl">Cache TTL [h]</label>
+                    <span id="hint-ep-ttl" class="hint" data-i18n="cfg.cache_ttl_hint">Leave blank to always fetch fresh data.</span>
+                    <input type="number" id="ep-ttl" name="ep_ttl" step="any" min="0" aria-describedby="hint-ep-ttl">
+                  </div>
+                </div>
+
+                <div id="ep-energycharts-group" class="field-grid">
+                  <div class="field">
+                    <label for="ep-ec-zone" data-i18n="cfg.bidding_zone">Bidding zone</label>
+                    <input type="text" id="ep-ec-zone" name="ep_ec_zone" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                </div>
+
+                <div id="ep-epex-group" class="field-grid" hidden>
+                  <div class="field">
+                    <label for="ep-epex-region" data-i18n="cfg.region">Region</label>
+                    <input type="text" id="ep-epex-region" name="ep_epex_region" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="ep-epex-url" data-i18n="cfg.base_url">Base URL</label>
+                    <input type="url" id="ep-epex-url" name="ep_epex_url" autocorrect="off" autocapitalize="none" spellcheck="false" data-error="err-ep-epex-url">
+                    <span id="err-ep-epex-url" class="error-msg" data-i18n="val.required">This field is required.</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Feed-in Tariff -->
+            <details class="panel">
+              <summary data-i18n="cfg.sub_feedin">Feed-in tariff (feedintariff)</summary>
+              <div class="panel-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="fit-provider" data-i18n="cfg.provider">Provider</label>
+                    <select id="fit-provider" name="fit_provider">
+                      <option value="Fixed">Fixed</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="fit-tariff" data-i18n="cfg.tariff_kwh">Tariff [EUR/kWh]</label>
+                    <input type="number" id="fit-tariff" name="fit_tariff" step="any" min="0" required data-error="err-fit-tariff">
+                    <span id="err-fit-tariff" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="fit-ttl" data-i18n="cfg.cache_ttl">Cache TTL [h]</label>
+                    <span id="hint-fit-ttl" class="hint" data-i18n="cfg.cache_ttl_hint">Leave blank to always fetch fresh data.</span>
+                    <input type="number" id="fit-ttl" name="fit_ttl" step="any" min="0" aria-describedby="hint-fit-ttl">
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Load -->
+            <details class="panel">
+              <summary data-i18n="cfg.sub_load">Household load (load)</summary>
+              <div class="panel-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="load-provider" data-i18n="cfg.provider">Provider</label>
+                    <select id="load-provider" name="load_provider">
+                      <option value="ProfileCSV">ProfileCSV</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="load-path" data-i18n="cfg.load_path">CSV file path</label>
+                    <input type="text" id="load-path" name="load_path" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="load-country" data-i18n="cfg.country">Country (ISO code)</label>
+                    <input type="text" id="load-country" name="load_country" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="load-subdiv" data-i18n="cfg.subdivision">Subdivision / Region</label>
+                    <input type="text" id="load-subdiv" name="load_subdiv" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="load-vac-pct" data-i18n="cfg.vacation_pct">Vacation percentile (%)</label>
+                    <span id="hint-load-vac" class="hint" data-i18n="cfg.vacation_pct_hint">Value strictly between 0 and 100. Default: 5.</span>
+                    <input type="number" id="load-vac-pct" name="load_vac_pct" step="any" min="0.1" max="99.9" required aria-describedby="hint-load-vac" data-error="err-load-vac">
+                    <span id="err-load-vac" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="load-ttl" data-i18n="cfg.cache_ttl">Cache TTL [h]</label>
+                    <span id="hint-load-ttl" class="hint" data-i18n="cfg.cache_ttl_hint">Leave blank to always fetch fresh data.</span>
+                    <input type="number" id="load-ttl" name="load_ttl" step="any" min="0" aria-describedby="hint-load-ttl">
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- PV Forecast -->
+            <details class="panel">
+              <summary data-i18n="cfg.sub_pv">PV Forecast (pvforecast)</summary>
+              <div class="panel-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="pv-provider" data-i18n="cfg.provider">Provider</label>
+                    <select id="pv-provider" name="pv_provider">
+                      <option value="OpenMeteo">OpenMeteo</option>
+                      <option value="Akkudoktor">Akkudoktor</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="pv-ttl" data-i18n="cfg.cache_ttl">Cache TTL [h]</label>
+                    <span id="hint-pv-ttl" class="hint" data-i18n="cfg.cache_ttl_hint">Leave blank to always fetch fresh data.</span>
+                    <input type="number" id="pv-ttl" name="pv_ttl" step="any" min="0" aria-describedby="hint-pv-ttl">
+                  </div>
+                  <div class="field">
+                    <label for="pv-inv-id" data-i18n="cfg.pv_inverter_id">Inverter ID</label>
+                    <input type="text" id="pv-inv-id" name="pv_inv_id" list="inverter-id-options" autocorrect="off" autocapitalize="none" spellcheck="false" required data-error="err-pv-inv-id">
+                    <datalist id="inverter-id-options"></datalist>
+                    <span id="err-pv-inv-id" class="error-msg" data-i18n="val.required">This field is required.</span>
+                  </div>
+                  <div class="field">
+                    <label for="pv-peak" data-i18n="cfg.pv_peak_kw">Peak power [kWp]</label>
+                    <input type="number" id="pv-peak" name="pv_peak" step="any" min="0.001" required data-error="err-pv-peak">
+                    <span id="err-pv-peak" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="pv-tilt" data-i18n="cfg.pv_tilt">Tilt [°]</label>
+                    <input type="number" id="pv-tilt" name="pv_tilt" step="any" required data-error="err-pv-tilt">
+                    <span id="err-pv-tilt" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <div class="field-label-row">
+                      <label for="pv-azimuth" data-i18n="cfg.pv_azimuth">Azimuth [°]</label>
+                      <button type="button" class="toggletip-btn" interestfor="tip-azimuth" popovertarget="tip-azimuth" popovertargetaction="show" aria-label="Azimuth info">?</button>
+                      <div id="tip-azimuth" popover="hint" data-i18n="cfg.pv_azimuth_help">North = 0°, East = 90°, South = 180°, West = 270°.</div>
+                    </div>
+                    <input type="number" id="pv-azimuth" name="pv_azimuth" step="any" required data-error="err-pv-azimuth">
+                    <span id="err-pv-azimuth" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="pv-loss" data-i18n="cfg.pv_loss_pct">System losses [%]</label>
+                    <input type="number" id="pv-loss" name="pv_loss" step="any" min="0" max="100" required data-error="err-pv-loss">
+                    <span id="err-pv-loss" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="pv-horizon" data-i18n="cfg.pv_userhorizon">User horizon (°)</label>
+                    <span id="hint-pv-horizon" class="hint" data-i18n="cfg.pv_userhorizon_hint">Comma-separated elevation angles; optional.</span>
+                    <input type="text" id="pv-horizon" name="pv_horizon" aria-describedby="hint-pv-horizon" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                </div>
+
+                <div id="pv-openmeteo-group">
+                  <h3 class="subsection-title">OpenMeteo</h3>
+                  <div class="field-grid">
+                    <div class="field">
+                      <label for="om-damp-m" data-i18n="cfg.om_damping_morning">Morning damping</label>
+                      <input type="number" id="om-damp-m" name="om_damp_m" step="any">
+                    </div>
+                    <div class="field">
+                      <label for="om-damp-e" data-i18n="cfg.om_damping_evening">Evening damping</label>
+                      <input type="number" id="om-damp-e" name="om_damp_e" step="any">
+                    </div>
+                    <div class="field">
+                      <label for="om-model" data-i18n="cfg.om_weather_model">Weather model (optional)</label>
+                      <input type="text" id="om-model" name="om_model" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <div class="field">
+                      <div class="field-label-row">
+                        <label for="om-api-key" data-i18n="cfg.om_api_key">OpenMeteo API key (optional)</label>
+                        <span id="om-key-saved-badge" class="badge ok" hidden data-i18n="cfg.secret_saved">Saved</span>
+                      </div>
+                      <span id="hint-om-key" class="hint" data-i18n="cfg.secret_hint">Leave blank to keep the currently saved value.</span>
+                      <div class="input-with-action">
+                        <input type="password" id="om-api-key" name="om_api_key" autocomplete="new-password" aria-describedby="hint-om-key">
+                        <button type="button" class="btn btn-sm" id="toggle-om-key" aria-pressed="false" data-i18n="common.show">Show</button>
+                      </div>
+                      <label class="switch-control" for="om-key-clear">
+                        <input type="checkbox" id="om-key-clear">
+                        <span data-i18n="cfg.secret_clear">Clear saved value</span>
+                      </label>
+                    </div>
+                    <div class="field">
+                      <label class="switch-control" for="om-shading">
+                        <input type="checkbox" switch id="om-shading">
+                        <span data-i18n="cfg.om_partial_shading">Account for partial shading</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Weather -->
+            <details class="panel">
+              <summary data-i18n="cfg.sub_weather">Weather (weather)</summary>
+              <div class="panel-body">
+                <label class="switch-control" for="weather-enabled">
+                  <input type="checkbox" switch id="weather-enabled">
+                  <span data-i18n="cfg.weather_enabled">Enable weather forecast &amp; dashboard tab</span>
+                </label>
+                <div id="weather-fields" class="field-grid">
+                  <div class="field">
+                    <label for="weather-provider" data-i18n="cfg.provider">Provider</label>
+                    <select id="weather-provider" name="weather_provider">
+                      <option value="OpenMeteo">OpenMeteo</option>
+                      <option value="BrightSky">BrightSky</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="weather-ttl" data-i18n="cfg.cache_ttl">Cache TTL [h]</label>
+                    <span id="hint-weather-ttl" class="hint" data-i18n="cfg.cache_ttl_hint">Leave blank to always fetch fresh data.</span>
+                    <input type="number" id="weather-ttl" name="weather_ttl" step="any" min="0" aria-describedby="hint-weather-ttl">
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- ── Section 2: Optimization ───────────────────────────────────── -->
+        <section id="optimization" class="card config-section">
+          <div class="section-head">
+            <h2 data-i18n="cfg.sec_optimization">Optimization (optimization)</h2>
+          </div>
+
+          <fieldset>
+            <legend class="subsection-title" data-i18n="cfg.sub_solver">Solver</legend>
+            <div class="field-grid">
+              <div class="field">
+                <label for="solver-provider" data-i18n="cfg.solver_provider">Solver provider</label>
+                <select id="solver-provider" name="solver_provider">
+                  <option value="highs">highs</option>
+                  <option value="blackbox">blackbox</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="solver-objective" data-i18n="cfg.solver_objective">Objective</label>
+                <select id="solver-objective" name="solver_objective">
+                  <option value="cost" data-i18n="cfg.obj_cost">Minimize cost (cost)</option>
+                  <option value="self_consumption" data-i18n="cfg.obj_self">Maximize self-consumption (self_consumption)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="solver-time-limit" data-i18n="cfg.solver_time_limit">Time limit [s]</label>
+                <input type="number" id="solver-time-limit" name="solver_time_limit" step="any" min="0">
+              </div>
+              <div class="field">
+                <label for="solver-mip-gap" data-i18n="cfg.solver_mip_gap">Relative optimality gap (mip_rel_gap)</label>
+                <input type="number" id="solver-mip-gap" name="solver_mip_gap" step="any" min="0" max="1">
+              </div>
+            </div>
+
+            <div class="mt-2">
+              <details class="panel">
+                <summary data-i18n="cfg.solver_extra_opts">Extra solver options (key/value)</summary>
+                <div class="panel-body">
+                  <div id="solver-extra-list" class="kv-list"></div>
+                  <div>
+                    <button type="button" class="btn btn-sm" id="btn-add-solver-opt" data-i18n="cfg.add_option">Add option</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </fieldset>
+        </section>
+
+        <!-- ── Section 3: Batteries ──────────────────────────────────────── -->
+        <section id="batteries" class="card config-section">
+          <div class="section-head">
+            <h2 data-i18n="cfg.sec_batteries">Batteries</h2>
+            <button type="button" class="btn btn-sm" id="btn-add-battery">+ <span data-i18n="cfg.add_battery">Add battery</span></button>
+          </div>
+          <div id="batteries-list" class="accordion-group"></div>
+        </section>
+
+        <!-- ── Section 4: Inverters ──────────────────────────────────────── -->
+        <section id="inverters" class="card config-section">
+          <div class="section-head">
+            <h2 data-i18n="cfg.sec_inverters">Inverters</h2>
+            <button type="button" class="btn btn-sm" id="btn-add-inverter">+ <span data-i18n="cfg.add_inverter">Add inverter</span></button>
+          </div>
+          <div id="inverters-list" class="accordion-group"></div>
+        </section>
+
+        <!-- ── Section 5: Server & Integrations ──────────────────────────── -->
+        <section id="server" class="card config-section">
+          <div class="section-head">
+            <h2 data-i18n="cfg.sec_server">Server &amp; Integrations (server)</h2>
+          </div>
+
+          <fieldset>
+            <legend class="subsection-title" data-i18n="cfg.sub_server_general">General</legend>
+            <div class="field-grid">
+              <div class="field">
+                <label for="srv-tz" data-i18n="cfg.timezone">Timezone (IANA)</label>
+                <input type="text" id="srv-tz" name="srv_tz" list="tz-list" required autocorrect="off" autocapitalize="none" spellcheck="false" data-error="err-srv-tz">
+                <datalist id="tz-list">
+                  <option value="UTC"></option>
+                  <option value="Europe/Berlin"></option>
+                  <option value="Europe/Vienna"></option>
+                  <option value="Europe/Zurich"></option>
+                  <option value="Europe/London"></option>
+                  <option value="Europe/Paris"></option>
+                  <option value="America/New_York"></option>
+                  <option value="America/Los_Angeles"></option>
+                </datalist>
+                <span id="err-srv-tz" class="error-msg" data-i18n="val.required">This field is required.</span>
+              </div>
+              <div class="field">
+                <label for="srv-max-age" data-i18n="cfg.status_max_age">Max inverter status age [s]</label>
+                <input type="number" id="srv-max-age" name="srv_max_age" step="any" min="1" required data-error="err-srv-max-age">
+                <span id="err-srv-max-age" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+              </div>
+              <div class="field">
+                <div class="field-label-row">
+                  <label for="srv-host" data-i18n="cfg.bind_host">Bind host</label>
+                  <span class="badge warn" data-i18n="cfg.restart_badge">Restart required</span>
+                </div>
+                <input type="text" id="srv-host" name="srv_host" required autocorrect="off" autocapitalize="none" spellcheck="false" data-error="err-srv-host">
+                <span id="err-srv-host" class="error-msg" data-i18n="val.required">This field is required.</span>
+              </div>
+              <div class="field">
+                <div class="field-label-row">
+                  <label for="srv-port" data-i18n="cfg.bind_port">Bind port</label>
+                  <span class="badge warn" data-i18n="cfg.restart_badge">Restart required</span>
+                </div>
+                <input type="number" id="srv-port" name="srv_port" step="1" min="1" max="65535" required data-error="err-srv-port">
+                <span id="err-srv-port" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="accordion-group">
+            <details class="panel" open>
+              <summary data-i18n="cfg.sub_scheduler">Scheduler</summary>
+              <div class="panel-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="sched-interval" data-i18n="cfg.opt_interval">Optimization interval [min]</label>
+                    <span id="hint-sched-int" class="hint" data-i18n="cfg.opt_interval_hint">Must be a divisor of 60.</span>
+                    <select id="sched-interval" name="sched_interval" aria-describedby="hint-sched-int">
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="10">10</option>
+                      <option value="12">12</option>
+                      <option value="15">15</option>
+                      <option value="20">20</option>
+                      <option value="30">30</option>
+                      <option value="60">60</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="sched-buf" data-i18n="cfg.dispatch_buffer">Initial dispatch buffer [s]</label>
+                    <input type="number" id="sched-buf" name="sched_buf" step="any" min="0" max="30" required data-error="err-sched-buf">
+                    <span id="err-sched-buf" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                  <div class="field">
+                    <label for="sched-buf-max" data-i18n="cfg.dispatch_buffer_max">Max adaptive buffer [s]</label>
+                    <input type="number" id="sched-buf-max" name="sched_buf_max" step="any" min="0.1" max="300" required data-error="err-sched-buf-max">
+                    <span id="err-sched-buf-max" class="error-msg" data-i18n="val.number">Please enter a valid number within the allowed range.</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details class="panel" open>
+              <summary><span data-i18n="cfg.sub_mqtt">MQTT</span> <span class="badge warn" data-i18n="cfg.restart_badge">Restart required</span></summary>
+              <div class="panel-body">
+                <label class="switch-control" for="mqtt-enabled">
+                  <input type="checkbox" switch id="mqtt-enabled">
+                  <span data-i18n="cfg.mqtt_enabled">Enable MQTT gateway</span>
+                </label>
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="mqtt-broker" data-i18n="cfg.mqtt_broker">Broker URL</label>
+                    <input type="text" id="mqtt-broker" name="mqtt_broker" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="mqtt-client-id" data-i18n="cfg.mqtt_client_id">Client ID</label>
+                    <input type="text" id="mqtt-client-id" name="mqtt_client_id" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="mqtt-prefix" data-i18n="cfg.mqtt_topic_prefix">Topic prefix</label>
+                    <input type="text" id="mqtt-prefix" name="mqtt_prefix" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="mqtt-user" data-i18n="cfg.mqtt_username">Username</label>
+                    <input type="text" id="mqtt-user" name="mqtt_user" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <div class="field-label-row">
+                      <label for="mqtt-pass" data-i18n="cfg.mqtt_password">Password</label>
+                      <span id="mqtt-pass-saved-badge" class="badge ok" hidden data-i18n="cfg.secret_saved">Saved</span>
+                    </div>
+                    <span id="hint-mqtt-pass" class="hint" data-i18n="cfg.secret_hint">Leave blank to keep the currently saved value.</span>
+                    <div class="input-with-action">
+                      <input type="password" id="mqtt-pass" name="mqtt_pass" autocomplete="new-password" aria-describedby="hint-mqtt-pass">
+                      <button type="button" class="btn btn-sm" id="toggle-mqtt-pass" aria-pressed="false" data-i18n="common.show">Show</button>
+                    </div>
+                    <label class="switch-control" for="mqtt-pass-clear">
+                      <input type="checkbox" id="mqtt-pass-clear">
+                      <span data-i18n="cfg.secret_clear">Clear saved value</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details class="panel">
+              <summary data-i18n="cfg.sub_update">Auto-Update</summary>
+              <div class="panel-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="upd-mode" data-i18n="cfg.update_mode">Update mode</label>
+                    <select id="upd-mode" name="upd_mode">
+                      <option value="off">off</option>
+                      <option value="release">release</option>
+                      <option value="master">master</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="upd-branch" data-i18n="cfg.update_branch">Branch</label>
+                    <input type="text" id="upd-branch" name="upd_branch" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="field">
+                    <label for="upd-remote" data-i18n="cfg.update_remote">Remote</label>
+                    <input type="text" id="upd-remote" name="upd_remote" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                </div>
+                <div class="flex-row mt-2">
+                  <button type="button" class="btn" id="btn-update-now" data-i18n="cfg.update_now">Check &amp; update now</button>
+                  <span id="update-status-msg" class="hint" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+      </form>
+    </div>
+  </main>
+
+  <div class="action-bar" role="region" aria-label="Configuration actions">
+    <div class="action-bar-inner">
+      <span id="dirty-indicator" class="badge" data-i18n="cfg.clean">All changes saved</span>
+      <div class="action-bar-buttons">
+        <button type="button" class="btn" id="btn-yaml-preview" data-i18n="cfg.yaml_preview">YAML Preview / Export</button>
+        <button type="button" class="btn" id="btn-discard" disabled data-i18n="common.discard">Discard</button>
+        <button type="submit" form="config-form" class="btn btn-primary" id="btn-save" data-i18n="cfg.save">Save configuration</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- YAML Preview / Export Dialog -->
+  <dialog id="yaml-dialog" closedby="any" aria-labelledby="yaml-dialog-title">
+    <div class="dialog-header">
+      <h1 id="yaml-dialog-title" data-i18n="cfg.yaml_title">YAML Preview (config.yaml)</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-sm" aria-label="Close">×</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <p class="hint" data-i18n="cfg.yaml_note">Secrets (MQTT password, API key) are masked in this preview.</p>
+      <pre class="yaml-pre mt-2" role="region" aria-labelledby="yaml-dialog-title" tabindex="0"><code id="yaml-code"></code></pre>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn" id="btn-yaml-copy" data-i18n="common.copy">Copy</button>
+      <button type="button" class="btn" id="btn-yaml-download" data-i18n="common.download">Download</button>
+      <form method="dialog">
+        <button type="submit" class="btn btn-primary" data-i18n="common.close">Close</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Discard Changes Confirmation Dialog -->
+  <dialog id="discard-dialog" class="dialog-sm" closedby="any" aria-labelledby="discard-dialog-title">
+    <div class="dialog-header">
+      <h1 id="discard-dialog-title" data-i18n="cfg.discard_title">Discard changes?</h1>
+    </div>
+    <div class="dialog-body">
+      <p data-i18n="cfg.discard_body">All unsaved edits will revert to the last loaded configuration.</p>
+    </div>
+    <div class="dialog-footer">
+      <form method="dialog" class="flex-row">
+        <button type="submit" value="cancel" class="btn" autofocus data-i18n="common.cancel">Cancel</button>
+        <button type="submit" value="discard" class="btn btn-danger" data-i18n="common.discard">Discard</button>
+      </form>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="region" data-i18n-aria-label="common.notifications" aria-label="Notifications"></div>
+  <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <script type="module" src="/js/config.js"></script>
+</body>
+</html>

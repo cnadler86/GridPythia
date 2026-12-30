@@ -46,6 +46,12 @@ async def set_vacation_mode(req: VacationModeRequest) -> VacationModeResponse:
 
     if changed:
         logger.info("vacation_mode_changed", enabled=req.enabled)
+        await state.ws_hub.broadcast(
+            {
+                "type": "vacation_mode_updated",
+                "payload": {"enabled": state.vacation_mode},
+            }
+        )
 
     return VacationModeResponse(
         enabled=state.vacation_mode,

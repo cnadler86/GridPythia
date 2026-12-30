@@ -134,6 +134,20 @@ if TYPE_CHECKING:
     from GridPythia.services.updater import AutoUpdater
 
 auto_updater: "AutoUpdater | None" = None
+_update_lock: "asyncio.Lock | None" = None
+_update_lock_init_guard = threading.Lock()
+update_in_progress: bool = False
+
+
+def get_update_lock() -> asyncio.Lock:
+    """Return (creating lazily) the asyncio lock that serialises manual updates."""
+    global _update_lock  # noqa: PLW0603
+    if _update_lock is not None:
+        return _update_lock
+    with _update_lock_init_guard:
+        if _update_lock is None:
+            _update_lock = asyncio.Lock()
+    return _update_lock
 
 
 class DashboardWebSocketHub:

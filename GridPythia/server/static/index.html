@@ -1,789 +1,198 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-title-key="dash.page_title">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GridPythia Dashboard</title>
-  <link rel="stylesheet"
-    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
-    crossorigin="anonymous">
-  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" charset="utf-8"></script>
-  <style>
-    body { font-size: .875rem; background: #f4f5f7; color: #2c3040; }
-
-    /* ── Navbar ── */
-    .gp-navbar {
-      background: #1e2230;
-      border-bottom: 1px solid #2e3340;
-      padding: .5rem 1rem;
-      display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
-    }
-    .gp-brand { font-weight: 700; font-size: 1.1rem; color: #f0c040; letter-spacing: .02em; }
-    .gp-status-chip {
-      font-size: .7rem; padding: .2rem .55rem; border-radius: 999px;
-      background: #3a4050; color: #bbb;
-      white-space: nowrap;
-    }
-    .gp-status-chip.ok   { background: #1a3a2a; color: #4caf82; }
-    .gp-status-chip.warn { background: #3a2e1a; color: #f0a030; }
-    .gp-status-chip.err  { background: #3a1a1a; color: #e05050; }
-    #next-slot { font-size: .8rem; color: #bbb; white-space: nowrap; }
-    #next-slot strong { color: #f0c040; }
-    .ms-auto { margin-left: auto !important; }
-
-    /* ── MQTT status dot ── */
-    .mqtt-dot {
-      width: 9px; height: 9px; border-radius: 50%; display: inline-block;
-      vertical-align: middle; margin-right: .25rem;
-      background: #555;
-    }
-    .mqtt-dot.on  { background: #2e7d52; }
-    .mqtt-dot.off { background: #c03030; }
-    #mqtt-status { font-size: .7rem; color: #bbb; white-space: nowrap; }
-
-    /* ── Backend status dot ── */
-    .backend-dot {
-      width: 8px; height: 8px; border-radius: 50%; display: inline-block;
-      vertical-align: middle; margin-right: .25rem;
-      background: #6a6f7e;
-      opacity: .9;
-    }
-    .backend-dot.on { background: #2e7d52; }
-    .backend-dot.off { background: #c03030; }
-    #backend-status { font-size: .7rem; color: #b8bdca; white-space: nowrap; }
-
-    /* ── Inverter cards ── */
-    #inverter-row {
-      display: flex; flex-wrap: wrap; gap: .75rem;
-      padding: .75rem 1rem;
-      background: #fff;
-      border-bottom: 1px solid #dde1e8;
-    }
-    .inv-card {
-      background: #f9fafc;
-      border: 1px solid #dde1e8;
-      border-radius: .5rem;
-      padding: .6rem .9rem;
-      min-width: 200px;
-      position: relative;
-    }
-    .inv-card.fresh { border-color: #2a7a4a; background: #f0faf4; }
-    .inv-card.stale { border-color: #c07020; background: #fdf7ed; }
-    .inv-card.unknown { border-color: #aab0be; }
-    .inv-card-title {
-      display: flex; align-items: center; justify-content: space-between;
-      font-weight: 600; font-size: .8rem; color: #2c3040; margin-bottom: .3rem;
-    }
-    .soc-bar-bg {
-      height: 8px; background: #e0e3ea; border-radius: 4px; margin: .3rem 0;
-    }
-    .soc-bar-fill {
-      height: 8px; border-radius: 4px;
-      background: linear-gradient(to right, #2196f3, #2e7d52);
-      transition: width .5s ease;
-    }
-    .soc-bar-fill.low { background: linear-gradient(to right, #e05050, #f0a030); }
-    .inv-meta { font-size: .7rem; color: #666; display: flex; gap: .5rem; flex-wrap: wrap; }
-    .freshness-dot {
-      width: 8px; height: 8px; border-radius: 50%; display: inline-block;
-      margin-right: .3rem; vertical-align: middle;
-    }
-    .freshness-dot.ok   { background: #2e7d52; }
-    .freshness-dot.warn { background: #e08020; }
-    .freshness-dot.err  { background: #c03030; }
-
-    /* ── Mode badge (top-right of inv-card) ── */
-    .mode-badge {
-      margin-left: .7rem;
-      font-size: .68rem; font-weight: 700; color: #888;
-      letter-spacing: .03em; line-height: 1;
-      flex-shrink: 0;
-      display: flex; align-items: center; justify-content: flex-end;
-      min-width: 1.7em;
-    }
-
-    /* ── Status bar ── */
-    #status-bar {
-      display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;
-      padding: .4rem 1rem;
-      background: #fff;
-      border-bottom: 1px solid #dde1e8;
-      font-size: .75rem; color: #555;
-    }
-    #status-bar .sep { color: #ccc; }
-    #last-opt-info { color: #444; }
-    .btn-gp {
-      font-size: .72rem; padding: .2rem .65rem;
-      border-radius: .35rem; border: 1px solid #bcc0cc;
-      background: #f0f2f5; color: #333; cursor: pointer;
-    }
-    .btn-gp:hover { background: #e4e7ef; color: #111; }
-    .btn-gp:disabled { opacity: .45; cursor: default; }
-    .btn-gp.primary { border-color: #2a7a4a; background: #ebf7f0; color: #2a7a4a; }
-    .btn-gp.primary:hover { background: #d4efdf; color: #1a5a34; }
-
-    /* ── Tabs ── */
-    #tabs-nav {
-      background: #fff;
-      padding: .4rem 1rem 0;
-      border-bottom: 1px solid #dde1e8;
-      display: flex; gap: .15rem; overflow-x: auto;
-    }
-    .tab-btn {
-      font-size: .75rem; padding: .3rem .7rem; border: none;
-      background: transparent; color: #666; cursor: pointer;
-      border-bottom: 2px solid transparent; white-space: nowrap;
-    }
-    .tab-btn:hover { color: #333; }
-    .tab-btn.active { color: #1565c0; border-bottom-color: #1565c0; }
-    .tab-pane { display: none; padding: .5rem .25rem; }
-    .tab-pane.active { display: block; }
-    .gp-chart { min-height: 350px; }
-    .chart-placeholder {
-      height: 350px; display: flex; align-items: center; justify-content: center;
-      color: #aaa; font-size: .85rem; background: #f9fafc;
-      border-radius: .5rem; border: 1px dashed #ccc;
-    }
-    .spinner-sm {
-      width: 14px; height: 14px; border: 2px solid #bbb;
-      border-top-color: #f0c040; border-radius: 50%;
-      animation: spin .7s linear infinite; display: inline-block;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    /* ── Footer ── */
-    .gp-footer {
-      display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;
-      padding: .3rem 1rem;
-      background: #1e2230;
-      border-top: 1px solid #2e3340;
-      font-size: .7rem; color: #bbb;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'dark' || saved === 'light') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>Dashboard | GridPythia</title>
+  <link rel="stylesheet" href="/styles/app.css">
+  <script id="plotly-script" src="https://cdn.plot.ly/plotly-2.27.0.min.js" charset="utf-8"></script>
 </head>
 <body>
+  <a href="#main-content" class="skip-link visually-hidden" data-i18n="common.skip">Skip to main content</a>
 
-<!-- ── Navbar ──────────────────────────────────────────────────────────── -->
-<header class="gp-navbar">
-  <span class="gp-brand">⚡ GridPythia</span>
-  <span id="chip-opt"  class="gp-status-chip">Optimization: —</span>
-  <span id="next-slot" class="ms-auto">Next opt: <strong id="countdown">—</strong></span>
-  <span id="spinner-global" class="spinner-sm" style="display:none"></span>
-</header>
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="/">
+        <span aria-hidden="true">⚡</span>
+        <span>GridPythia</span>
+      </a>
 
-<!-- ── Inverter cards ────────────────────────────────────────────────── -->
-<div id="inverter-row">
-  <span class="text-muted" style="font-size:.75rem;align-self:center">Loading…</span>
-</div>
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <span aria-hidden="true">☰</span>
+          <span data-i18n="common.menu">Menu</span>
+        </button>
 
-<!-- ── Action bar ────────────────────────────────────────────────────── -->
-<div id="status-bar">
-  <span id="last-opt-info">No optimization yet</span>
-  <span class="sep">|</span>
-  <button class="btn-gp"         id="btn-refresh"  onclick="triggerFetch()">↻ Refresh predictions</button>
-  <button class="btn-gp primary" id="btn-optimize" onclick="triggerOptimize()" disabled>▶ Optimize now</button>
-  <span id="action-status" style="color:#aaa;font-size:.7rem;"></span>
-</div>
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="/" aria-current="page" data-i18n="nav.dashboard">Dashboard</a></li>
+          <li><a href="/config" data-i18n="nav.config">Configuration</a></li>
+        </ul>
+      </nav>
 
-<!-- ── Chart tabs ────────────────────────────────────────────────────── -->
-<div id="tabs-nav"></div>
-<div id="tabs-content"></div>
-
-<footer class="gp-footer">
-  <span id="server-clock">—</span>
-  <span id="backend-status"><span class="backend-dot" id="backend-dot"></span>Server</span>
-  <span id="mqtt-status"><span class="mqtt-dot" id="mqtt-dot"></span>MQTT</span>
-</footer>
-
-<script>
-'use strict';
-
-// ── Globals ────────────────────────────────────────────────────────────────
-let TZ = 'UTC';           // server timezone – updated from /api/config
-let CFG = null;           // AppConfigResponse
-let TABS = [];            // [{id, label}]
-let LAST_OPT = null;      // last optimize response
-let CHART_DATA = {};      // tabId → plotly data
-let HAS_ANY_CHART = false;
-let PRED_CHART_SCOPE = null;
-let OPT_CHART_SCOPE = null;
-let BUSY = false;
-let WS = null;
-let WS_RETRY_MS = 1000;
-let BACKEND_POLL_TIMER = null;
-
-// ── Scheduler timing (server-pushed) ──────────────────────────────────────
-let SCHEDULER_RUN_AT_MS = null;   // Date.getTime() of next scheduler run
-
-// ── Inverter cache (WS-fed, client-side age tracking) ─────────────────────
-// device_id → { soc, mode, mode_name, age_s, reported_at, is_fresh, _received_at_ms }
-const INVERTER_CACHE = {};
-
-// ── Utility ────────────────────────────────────────────────────────────────
-function fmtAge(s) {
-  if (s == null) return '—';
-  if (s < 60)   return Math.round(s) + 's ago';
-  if (s < 3600) return Math.round(s / 60) + 'min ago';
-  return Math.round(s / 3600) + 'h ago';
-}
-
-function fmtTimestamp(isoStr) {
-  if (!isoStr) return '—';
-  try {
-    return new Date(isoStr).toLocaleString('de-DE', {
-      timeZone: TZ,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-    });
-  } catch (e) {
-    return isoStr;
-  }
-}
-
-function setSpinner(on) {
-  document.getElementById('spinner-global').style.display = on ? 'inline-block' : 'none';
-}
-
-function setActionStatus(msg, color) {
-  const el = document.getElementById('action-status');
-  el.textContent = msg;
-  el.style.color = color || '#888';
-}
-
-// ── 1-second tick: clock + countdown + inverter freshness ─────────────────
-function tick() {
-  // Server clock
-  const el = document.getElementById('server-clock');
-  if (el) {
-    try {
-      el.textContent = new Date().toLocaleString('de-DE', {
-        timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit',
-      }) + ' (' + TZ + ')';
-    } catch (e) {
-      el.textContent = new Date().toLocaleTimeString();
-    }
-  }
-
-  // Countdown to next scheduled optimizer run (server-pushed run_at)
-  const cd = document.getElementById('countdown');
-  if (cd) {
-    if (SCHEDULER_RUN_AT_MS !== null) {
-      const remaining_s = Math.max(0, Math.round((SCHEDULER_RUN_AT_MS - Date.now()) / 1000));
-      const m = Math.floor(remaining_s / 60);
-      const s = String(remaining_s % 60).padStart(2, '0');
-      cd.textContent = m + ':' + s;
-    } else {
-      cd.textContent = '—';
-    }
-  }
-
-  // Inverter freshness (recompute age from original age_s + elapsed since received)
-  if (CFG) refreshInverterUI();
-}
-
-// ── Inverter cards ─────────────────────────────────────────────────────────
-function buildInverterCards(cfgInverters) {
-  const row = document.getElementById('inverter-row');
-  row.innerHTML = '';
-  for (const inv of cfgInverters) {
-    const card = document.createElement('div');
-    card.className = 'inv-card unknown';
-    card.id = 'inv-card-' + inv.device_id;
-    card.innerHTML = `
-      <div class="inv-card-title">
-        <span>
-          <span class="freshness-dot" id="dot-${inv.device_id}" title="no data"></span>
-          ${inv.device_id}
-          ${inv.has_pv ? '<span style="color:#f0a030;font-size:.65rem;margin-left:.3em">▲PV</span>' : ''}
+      <div class="header-meta">
+        <span id="chip-opt" class="badge nav-chip" data-i18n="dash.opt_chip_none">Optimization: —</span>
+        <span id="next-slot" class="header-countdown">
+          <span data-i18n="dash.next_opt">Next opt:</span>
+          <strong id="countdown">—</strong>
         </span>
-        <span class="mode-badge" id="mode-${inv.device_id}" title="Idle">I</span>
+        <span id="spinner-global" class="spinner-sm" hidden aria-hidden="true"></span>
+        <button
+          type="button"
+          id="lang-toggle"
+          class="header-icon-btn"
+          aria-label="Switch language (DE)"
+        >EN</button>
+        <button
+          type="button"
+          id="theme-toggle"
+          class="header-icon-btn theme-toggle"
+          aria-label="Toggle color theme"
+        >
+          <span class="icon-sun" aria-hidden="true">☀</span>
+          <span class="icon-moon" aria-hidden="true">☾</span>
+          <span class="visually-hidden icon-sun" data-i18n="common.toggle_light">Switch to light theme</span>
+          <span class="visually-hidden icon-moon" data-i18n="common.toggle_dark">Switch to dark theme</span>
+        </button>
       </div>
-      <div class="soc-bar-bg" id="soc-bar-bg-${inv.device_id}" title="— %">
-        <div class="soc-bar-fill" id="soc-bar-${inv.device_id}" style="width:0%"></div>
-      </div>`;
-    row.appendChild(card);
-  }
-}
+    </div>
+  </header>
 
-const _MODE_BADGE = {
-  0: { text: 'I',   color: '#888',    title: 'Idle' },
-  1: { text: '↓D',  color: '#e08020', title: 'Discharge' },
-  2: { text: '↓D',  color: '#e08020', title: 'Discharge ZFI' },
-  3: { text: '↑C',  color: '#1565c0', title: 'Charge' },
-  4: { text: '↑C',  color: '#1565c0', title: 'Charge ZFI' },
-};
+  <main id="main-content" class="page-main">
+    <h1 class="visually-hidden" data-i18n="dash.title">GridPythia Dashboard</h1>
 
-function refreshInverterUI() {
-  if (!CFG) return;
-  const maxAgeSec = CFG.inverter_status_max_age_s;
-  const now = Date.now();
-  let allFresh = true;
+    <!-- KPI summary strip -->
+    <section class="kpi-grid" aria-label="Optimization KPIs">
+      <article class="card kpi-card">
+        <div class="kpi-label">
+          <span data-i18n="dash.kpi_net_cost">Net cost</span>
+          <span aria-hidden="true">€</span>
+        </div>
+        <div class="kpi-value" id="kpi-net-cost">—</div>
+        <div class="kpi-sub" id="kpi-naive-sub" data-i18n="dash.kpi_no_data">No optimization yet</div>
+      </article>
 
-  for (const inv of CFG.inverters) {
-    const raw = INVERTER_CACHE[inv.device_id];
-    const card = document.getElementById('inv-card-' + inv.device_id);
-    const dot  = document.getElementById('dot-'  + inv.device_id);
-    if (!card) continue;
+      <article class="card kpi-card">
+        <div class="kpi-label">
+          <span data-i18n="dash.kpi_savings">Savings</span>
+          <span aria-hidden="true">Δ</span>
+        </div>
+        <div class="kpi-value" id="kpi-savings">—</div>
+        <div class="kpi-sub" data-i18n="dash.kpi_savings_sub">vs. naive baseline</div>
+      </article>
 
-    if (!raw) {
-      card.className = 'inv-card unknown';
-      dot.className  = 'freshness-dot';
-      dot.title      = 'no data';
-      document.getElementById('soc-bar-' + inv.device_id).style.width = '0%';
-      document.getElementById('soc-bar-bg-' + inv.device_id).title = '— %';
-      const badge0 = document.getElementById('mode-' + inv.device_id);
-      badge0.textContent = 'I'; badge0.style.color = '#888'; badge0.title = 'Idle';
-      allFresh = false;
-      continue;
-    }
+      <article class="card kpi-card">
+        <div class="kpi-label">
+          <span data-i18n="dash.kpi_cost_rev">Cost / Revenue</span>
+          <span aria-hidden="true">⇄</span>
+        </div>
+        <div class="kpi-value" id="kpi-cost">—</div>
+        <div class="kpi-sub" id="kpi-rev-sub">—</div>
+      </article>
 
-    // age_s grows from its server-reported value as time passes
-    const age_s = raw.age_s + (now - raw._received_at_ms) / 1000;
-    const is_fresh = age_s < maxAgeSec;
+      <article class="card kpi-card">
+        <div class="kpi-label">
+          <span data-i18n="dash.kpi_optimizer">Optimizer</span>
+          <a
+            href="/config#optimization"
+            class="icon-link"
+            data-i18n-aria-label="nav.config"
+            aria-label="Configuration"
+          ><span aria-hidden="true">⚙</span></a>
+        </div>
+        <div class="kpi-value" id="kpi-solver-status">—</div>
+        <div class="kpi-sub flex-row" id="kpi-solver-sub">
+          <span id="kpi-solver-meta">—</span>
+          <span id="kpi-parity-badge" class="badge" hidden></span>
+        </div>
+      </article>
+    </section>
 
-    const pct = raw.soc.toFixed(1);
-    const bar = document.getElementById('soc-bar-' + inv.device_id);
-    bar.style.width = pct + '%';
-    bar.className = 'soc-bar-fill' + (raw.soc < 25 ? ' low' : '');
-    document.getElementById('soc-bar-bg-' + inv.device_id).title = pct + ' %';
+    <!-- Inverter status cards -->
+    <section class="inverter-grid" id="inverter-row" aria-label="Inverters">
+      <p class="muted" data-i18n="common.loading">Loading…</p>
+    </section>
 
-    dot.title = fmtAge(age_s);
+    <!-- Action & controls toolbar -->
+    <section class="card toolbar-card" aria-label="Dashboard controls">
+      <div class="toolbar-info">
+        <span id="last-opt-info" data-i18n="dash.no_opt">No optimization run yet</span>
+        <span id="action-status" class="muted"></span>
+      </div>
 
-    const mInfo = _MODE_BADGE[raw.mode] || { text: '?', color: '#888', title: '?' };
-    const badge = document.getElementById('mode-' + inv.device_id);
-    badge.textContent = mInfo.text; badge.style.color = mInfo.color; badge.title = mInfo.title;
+      <div class="toolbar-actions">
+        <label class="switch-control" for="vacation-toggle">
+          <input type="checkbox" switch id="vacation-toggle">
+          <span data-i18n="dash.vacation">Vacation mode</span>
+        </label>
 
-    if (is_fresh) {
-      card.className = 'inv-card fresh';
-      dot.className  = 'freshness-dot ok';
-    } else if (age_s < maxAgeSec * 2) {
-      card.className = 'inv-card stale';
-      dot.className  = 'freshness-dot warn';
-      allFresh = false;
-    } else {
-      card.className = 'inv-card unknown';
-      dot.className  = 'freshness-dot err';
-      allFresh = false;
-    }
-  }
+        <button
+          type="button"
+          class="btn"
+          id="btn-appliances"
+          popovertarget="appliance-popover"
+          popovertargetaction="toggle"
+        >
+          <span data-i18n="dash.appliances">Appliance forecasts</span>
+          <span class="badge" id="appliance-count">0</span>
+        </button>
+        <div id="appliance-popover" popover="auto" class="info-popover">
+          <strong data-i18n="dash.appliances">Appliance forecasts</strong>
+          <div id="appliance-list" class="appliance-list">
+            <p class="muted" data-i18n="dash.appliances_empty">No active appliance load forecasts.</p>
+          </div>
+        </div>
 
-  document.getElementById('btn-optimize').disabled = !allFresh || BUSY;
-}
+        <button type="button" class="btn" id="btn-refresh">
+          <span aria-hidden="true">↻</span>
+          <span data-i18n="dash.refresh">Refresh predictions</span>
+        </button>
 
-// ── Tab label map ──────────────────────────────────────────────────────────
-const TAB_LABELS = {
-  'tab-elecprice': 'Electric Price',
-  'tab-feedin':    'Feed-in',
-  'tab-load':      'Load',
-  'tab-pv':        'PV Forecast',
-  'tab-weather':   'Weather',
-};
+        <button type="button" class="btn btn-primary" id="btn-optimize" disabled>
+          <span aria-hidden="true">▶</span>
+          <span data-i18n="dash.optimize">Optimize now</span>
+        </button>
+      </div>
+    </section>
 
-// ── Tabs ───────────────────────────────────────────────────────────────────
-function buildTabs() {
-  const predTabs = CFG.visible_prediction_tabs.map(id => ({ id, label: TAB_LABELS[id] ?? id }));
-  const invTabs  = CFG.inverters.map(inv => ({
-    id: 'tab-inv-' + inv.device_id, label: '⚡ ' + inv.device_id,
-  }));
-  TABS = [...predTabs, ...invTabs];
+    <!-- Forecast & optimization charts -->
+    <section class="card charts-card" aria-label="Charts">
+      <div id="tabs-nav" class="tabs-nav" role="tablist"></div>
+      <div id="tabs-content"></div>
+    </section>
+  </main>
 
-  const nav  = document.getElementById('tabs-nav');
-  const body = document.getElementById('tabs-content');
-  nav.innerHTML = ''; body.innerHTML = '';
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span id="server-clock">—</span>
+      <span id="backend-status" class="footer-status">
+        <span class="dot" id="backend-dot" aria-hidden="true"></span>
+        <span data-i18n="footer.server">Server</span>
+      </span>
+      <a href="/config#server" id="mqtt-status" class="footer-status">
+        <span class="dot" id="mqtt-dot" aria-hidden="true"></span>
+        <span data-i18n="footer.mqtt">MQTT</span>
+      </a>
+    </div>
+  </footer>
 
-  TABS.forEach((t, i) => {
-    const btn = document.createElement('button');
-    btn.className = 'tab-btn' + (i === 0 ? ' active' : '');
-    btn.id = 'btn-tab-' + t.id;
-    btn.textContent = t.label;
-    btn.onclick = () => showTab(t.id);
-    nav.appendChild(btn);
+  <div id="toast-region" class="toast-region" role="region" data-i18n-aria-label="common.notifications" aria-label="Notifications"></div>
+  <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
 
-    const pane = document.createElement('div');
-    pane.className = 'tab-pane' + (i === 0 ? ' active' : '');
-    pane.id = 'pane-' + t.id;
-    pane.innerHTML = `<div class="chart-placeholder" id="chart-${t.id}">No data yet</div>`;
-    body.appendChild(pane);
-  });
-}
-
-function showTab(id) {
-  TABS.forEach(t => {
-    document.getElementById('btn-tab-' + t.id)?.classList.toggle('active', t.id === id);
-    const p = document.getElementById('pane-' + t.id);
-    if (p) p.className = 'tab-pane' + (t.id === id ? ' active' : '');
-  });
-  const el = document.getElementById('chart-' + id);
-  if (!el) return;
-  loadChartForTab(id).catch((e) => {
-    setActionStatus('Chart load failed: ' + e.message, '#f0a030');
-  });
-  if (el._dirty && CHART_DATA[id]) {
-    _renderChart(el, id, CHART_DATA[id]);
-  } else if (el._plotly) {
-    Plotly.Plots.resize(el);
-  }
-}
-
-function chartScopeForTab(tabId) {
-  return tabId.startsWith('tab-inv-') ? OPT_CHART_SCOPE : PRED_CHART_SCOPE;
-}
-
-async function loadChartForTab(tabId, force = false) {
-  const el = document.getElementById('chart-' + tabId);
-  if (!el) return;
-  const expectedScope = chartScopeForTab(tabId);
-  const cached = CHART_DATA[tabId];
-  if (!force && cached && cached._scope === expectedScope) {
-    if (el._dirty || !el._plotly) {
-      _renderChart(el, tabId, cached);
-    }
-    return;
-  }
-
-  const path = tabId.startsWith('tab-inv-')
-    ? ('/api/optimize/charts/' + encodeURIComponent(tabId))
-    : ('/api/predictions/charts/' + encodeURIComponent(tabId));
-  const data = await apiFetch(path);
-  const fig = data.chart;
-  fig._scope = data.chart_scope || expectedScope || null;
-  CHART_DATA[tabId] = fig;
-  HAS_ANY_CHART = true;
-  _renderChart(el, tabId, fig);
-}
-
-function _renderChart(el, tabId, fig) {
-  const hasPlot = Boolean(el._plotly);
-  if (!hasPlot) el.replaceChildren();
-  el.classList.remove('chart-placeholder');
-  const h = (fig.layout && fig.layout.height) ? fig.layout.height : 400;
-  el.style.height = h + 'px';
-  el.style.minHeight = h + 'px';
-  const layout = Object.assign({}, fig.layout || {}, { autosize: true });
-  const plotFn = hasPlot ? Plotly.react : Plotly.newPlot;
-  plotFn(el, fig.data || [], layout, { responsive: true, displayModeBar: false });
-  el._plotly = true;
-  el._dirty  = false;
-}
-
-function renderCharts(charts) {
-  for (const [tabId, fig] of Object.entries(charts)) {
-    HAS_ANY_CHART = true;
-    CHART_DATA[tabId] = fig;
-    const el = document.getElementById('chart-' + tabId);
-    if (!el) continue;
-    const pane = document.getElementById('pane-' + tabId);
-    if (pane && !pane.classList.contains('active')) {
-      el._dirty = true;
-      continue;
-    }
-    _renderChart(el, tabId, fig);
-  }
-}
-
-// ── MQTT status ────────────────────────────────────────────────────────────
-function applyMqttStatus(s) {
-  const dot   = document.getElementById('mqtt-dot');
-  const label = document.getElementById('mqtt-status');
-  if (!s.enabled) {
-    dot.className = 'mqtt-dot';
-    label.title   = 'MQTT disabled';
-  } else if (s.connected) {
-    dot.className = 'mqtt-dot on';
-    label.title   = 'MQTT connected';
-  } else {
-    dot.className = 'mqtt-dot off';
-    label.title   = 'MQTT disconnected';
-  }
-}
-
-function setBackendStatus(ok, tooltip) {
-  const dot = document.getElementById('backend-dot');
-  const label = document.getElementById('backend-status');
-  if (!dot || !label) return;
-  dot.className = ok ? 'backend-dot on' : 'backend-dot off';
-  label.title = tooltip || (ok ? 'Backend reachable' : 'Backend unreachable');
-}
-
-async function pollBackendStatus() {
-  try {
-    const data = await apiFetch('/api/backend/status');
-    if (data && data.healthy) {
-      const ts = data.server_time ? fmtTimestamp(data.server_time) : null;
-      setBackendStatus(true, ts ? ('Backend ok · ' + ts) : 'Backend reachable');
-      return;
-    }
-    setBackendStatus(false, 'Backend returned unhealthy status');
-  } catch (e) {
-    setBackendStatus(false, 'Backend unreachable: ' + e.message);
-  }
-}
-
-// ── WebSocket live updates ─────────────────────────────────────────────────
-function wsUrl() {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return proto + '//' + window.location.host + '/api/ws';
-}
-
-function handleLiveEvent(msg) {
-  if (!msg || !msg.type) return;
-
-  switch (msg.type) {
-    case 'predictions_updated':
-      if (msg.payload?.chart_scope) {
-        PRED_CHART_SCOPE = msg.payload.chart_scope;
-        for (const t of TABS) {
-          if (!t.id.startsWith('tab-inv-')) {
-            const el = document.getElementById('chart-' + t.id);
-            if (el) el._dirty = true;
-            delete CHART_DATA[t.id];
-          }
-        }
-        updatePredChip(true);
-        setActionStatus('Live: predictions updated', '#4caf82');
-      }
-      break;
-
-    case 'optimization_updated':
-      if (msg.payload?.summary) {
-        LAST_OPT = msg.payload;
-        const scopes = msg.payload.chart_scope || {};
-        if (scopes.prediction) PRED_CHART_SCOPE = scopes.prediction;
-        if (scopes.optimization) OPT_CHART_SCOPE = scopes.optimization;
-        for (const t of TABS) {
-          const el = document.getElementById('chart-' + t.id);
-          if (el) el._dirty = true;
-          delete CHART_DATA[t.id];
-        }
-        updateOptChip(LAST_OPT);
-        setActionStatus('Live: optimization updated', '#4caf82');
-      }
-      break;
-
-    case 'inverter_status': {
-      const s = msg.payload;
-      if (s?.device_id) {
-        INVERTER_CACHE[s.device_id] = { ...s, _received_at_ms: Date.now() };
-        refreshInverterUI();
-      }
-      break;
-    }
-
-    case 'inverter_status_all':
-      if (Array.isArray(msg.payload)) {
-        for (const s of msg.payload) {
-          if (s?.device_id) INVERTER_CACHE[s.device_id] = { ...s, _received_at_ms: Date.now() };
-        }
-        refreshInverterUI();
-      }
-      break;
-
-    case 'scheduler_status':
-      if (msg.payload?.run_at) {
-        SCHEDULER_RUN_AT_MS = new Date(msg.payload.run_at).getTime();
-      }
-      break;
-
-    case 'mqtt_status':
-      if (msg.payload) applyMqttStatus(msg.payload);
-      break;
-  }
-}
-
-function connectWebSocket() {
-  if (WS && (WS.readyState === WebSocket.OPEN || WS.readyState === WebSocket.CONNECTING)) return;
-
-  try {
-    WS = new WebSocket(wsUrl());
-  } catch (e) {
-    setTimeout(connectWebSocket, WS_RETRY_MS);
-    WS_RETRY_MS = Math.min(WS_RETRY_MS * 2, 30_000);
-    return;
-  }
-
-  WS.onopen = () => {
-    WS_RETRY_MS = 1000;
-    setActionStatus('Live connection active', '#7a7a7a');
-  };
-
-  WS.onmessage = (ev) => {
-    try {
-      const msg = JSON.parse(ev.data);
-      handleLiveEvent(msg);
-    } catch (e) {
-      console.warn('ws parse failed:', e.message);
-    }
-  };
-
-  WS.onclose = () => {
-    setTimeout(connectWebSocket, WS_RETRY_MS);
-    WS_RETRY_MS = Math.min(WS_RETRY_MS * 2, 30_000);
-  };
-
-  WS.onerror = () => {
-    // onclose handles reconnect
-  };
-}
-
-// ── Prediction / opt status chips ──────────────────────────────────────────
-function updatePredChip(ok) {
-  const chip = document.getElementById('chip-pred');
-  if (!chip) return;
-  chip.className  = ok ? 'gp-status-chip ok' : 'gp-status-chip warn';
-  chip.textContent = ok ? 'Predictions: ok' : 'Predictions: no cache';
-}
-
-function updateOptChip(opt) {
-  const chip = document.getElementById('chip-opt');
-  const info = document.getElementById('last-opt-info');
-  if (!opt) {
-    chip.className  = 'gp-status-chip';
-    chip.textContent = 'Optimization: —';
-    return;
-  }
-  const savings  = opt.summary.savings_eur;
-  const statusOk = opt.summary.solver_status === 'optimal' || opt.summary.solver_status === 'optimal_inaccurate';
-  chip.className  = 'gp-status-chip ' + (statusOk ? 'ok' : 'warn');
-  chip.textContent = 'Opt: ' + opt.summary.solver_status + ' · ' + (savings >= 0 ? '+' : '') + savings.toFixed(3) + ' EUR';
-  const solvedAt  = opt.summary.solved_at ? fmtTimestamp(opt.summary.solved_at) : '—';
-  info.textContent = 'Last optimization: ' + solvedAt + ' · ' + opt.summary.objective + ' · savings ' + savings.toFixed(3) + ' EUR';
-}
-
-// ── API helper ─────────────────────────────────────────────────────────────
-async function apiFetch(path, method, body) {
-  const opts = { method: method || 'GET', headers: {} };
-  if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-  const r = await fetch(path, opts);
-  if (r.status === 204) return null;
-  if (!r.ok) {
-    const err = await r.json().catch(() => ({ detail: r.statusText }));
-    throw new Error(err.detail || r.statusText);
-  }
-  return r.json();
-}
-
-// ── Manual: fetch predictions ──────────────────────────────────────────────
-async function triggerFetch() {
-  if (BUSY) return;
-  BUSY = true; setSpinner(true); setActionStatus('Fetching predictions…', '#aaa');
-  document.getElementById('btn-refresh').disabled = true;
-  try {
-    const data = await apiFetch('/api/predictions/fetch', 'POST', {
-      timezone: TZ,
-      include_charts: false,
-    });
-    PRED_CHART_SCOPE = data.chart_scope || PRED_CHART_SCOPE;
-    for (const t of TABS) {
-      if (!t.id.startsWith('tab-inv-')) {
-        const el = document.getElementById('chart-' + t.id);
-        if (el) el._dirty = true;
-        delete CHART_DATA[t.id];
-      }
-    }
-    updatePredChip(true);
-    setActionStatus('Predictions updated ✓', '#4caf82');
-    const active = TABS.find(t => document.getElementById('pane-' + t.id)?.classList.contains('active'));
-    if (active) await loadChartForTab(active.id, true);
-  } catch (e) {
-    setActionStatus('✗ ' + e.message, '#e05050');
-  } finally {
-    BUSY = false; setSpinner(false);
-    document.getElementById('btn-refresh').disabled = false;
-  }
-}
-
-// ── Manual: optimize now ───────────────────────────────────────────────────
-async function triggerOptimize() {
-  if (BUSY) return;
-  BUSY = true; setSpinner(true); setActionStatus('Optimizing…', '#aaa');
-  document.getElementById('btn-optimize').disabled = true;
-  try {
-    const data = await apiFetch('/api/optimize', 'POST', {
-      timezone: TZ,
-      include_charts: false,
-      include_plans: false,
-    });
-    LAST_OPT = data;
-    const scopes = data.chart_scope || {};
-    if (scopes.prediction) PRED_CHART_SCOPE = scopes.prediction;
-    if (scopes.optimization) OPT_CHART_SCOPE = scopes.optimization;
-    for (const t of TABS) {
-      const el = document.getElementById('chart-' + t.id);
-      if (el) el._dirty = true;
-      delete CHART_DATA[t.id];
-    }
-    updateOptChip(data);
-    setActionStatus(data.status || 'Optimization done ✓', '#4caf82');
-
-    // Jump to first inverter tab
-    const firstInv = TABS.find(t => t.id.startsWith('tab-inv-'));
-    if (firstInv) {
-      showTab(firstInv.id);
-      await loadChartForTab(firstInv.id, true);
-    }
-  } catch (e) {
-    setActionStatus('✗ ' + e.message, '#e05050');
-  } finally {
-    BUSY = false; setSpinner(false);
-    refreshInverterUI();  // re-evaluate button state from INVERTER_CACHE
-  }
-}
-
-// ── Main init ──────────────────────────────────────────────────────────────
-async function init() {
-  try {
-    CFG = await apiFetch('/api/config');
-    setBackendStatus(true, 'Backend reachable');
-    TZ  = CFG.server_timezone || 'UTC';
-    buildInverterCards(CFG.inverters);
-    buildTabs();
-
-    // Connect WebSocket – server hydrates optimization, inverters, MQTT and
-    // scheduler status on connect (no extra HTTP round-trips needed).
-    connectWebSocket();
-
-    // Give websocket hydration a short head-start. If charts are already
-    // present (cached optimization/predictions), skip the expensive cold fetch.
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    if (!HAS_ANY_CHART) {
-      try {
-        setActionStatus('Fetching predictions…', '#aaa');
-        const predData = await apiFetch('/api/predictions/fetch', 'POST', {
-          timezone: TZ,
-          include_charts: false,
-        });
-        PRED_CHART_SCOPE = predData.chart_scope || PRED_CHART_SCOPE;
-        const firstTab = TABS[0];
-        if (firstTab) await loadChartForTab(firstTab.id, true);
-        updatePredChip(true);
-        setActionStatus('Ready', '#7a7a7a');
-      } catch (e) {
-        setActionStatus('Prediction fetch failed: ' + e.message, '#f0a030');
-        updatePredChip(false);
-      }
-    } else {
-      updatePredChip(true);
-      setActionStatus('Ready (hydrated)', '#7a7a7a');
-    }
-
-    // Backend liveness indicator (subtle navbar dot).
-    await pollBackendStatus();
-    if (BACKEND_POLL_TIMER !== null) clearInterval(BACKEND_POLL_TIMER);
-    BACKEND_POLL_TIMER = setInterval(pollBackendStatus, 10_000);
-
-  } catch (e) {
-    setBackendStatus(false, 'Init failed: ' + e.message);
-    document.getElementById('inverter-row').innerHTML =
-      '<span style="color:#e05050">Init failed: ' + e.message + '</span>';
-    return;
-  }
-
-  // Single 1-second ticker handles clock, countdown and inverter freshness.
-  setInterval(tick, 1_000);
-  tick();
-}
-
-document.addEventListener('DOMContentLoaded', init);
-</script>
+  <script type="module" src="/js/dashboard.js"></script>
 </body>
 </html>

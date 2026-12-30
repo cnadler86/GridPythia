@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import AsyncGenerator
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from structlog import get_logger
 
@@ -113,6 +114,10 @@ def create_app(config_path: Path) -> FastAPI:
     app.include_router(realtime_router, prefix="/api")
     app.include_router(appliance_router, prefix="/api")
     app.include_router(vacation_router, prefix="/api")
+
+    @app.get("/config", include_in_schema=False)
+    async def config_page() -> FileResponse:
+        return FileResponse(_STATIC_DIR / "config.html")
 
     # Static frontend – mounted last so all /api/* routes take precedence.
     app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="static")

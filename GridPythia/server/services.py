@@ -8,12 +8,16 @@ module rather than embedding logic inline.
 from __future__ import annotations
 
 import bisect
+import copy
 import hashlib
 import json
+import os
+import tempfile
 from dataclasses import replace as _dc_replace
 from datetime import datetime, timezone
 from math import floor
 from typing import Any, Iterable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 import yaml
@@ -24,13 +28,18 @@ from structlog import get_logger
 
 import GridPythia.server.state as state
 from GridPythia.config import AppConfig, config_log_summary
+from GridPythia.config.server import UpdateMode
 from GridPythia.coordination.inverter_coordinator import InverterCoordinator
 from GridPythia.optimization.solution import OptimizationObjective
 from GridPythia.optimization.solver import LinearOptimizer
 from GridPythia.optimization.terminal_soc import TerminalSoCMode
 from GridPythia.prediction.factory import build_prediction_setup
 from GridPythia.prediction.prediction import PredictionData, PredictionSetup
-from GridPythia.server.models import InverterPlanResponse, InverterPlanStep
+from GridPythia.server.models import (
+    FullConfigUpdateRequest,
+    InverterPlanResponse,
+    InverterPlanStep,
+)
 from GridPythia.server.plan_utils import stitch_current_slot_from_previous_plan
 from GridPythia.simulation.devices import InverterMode
 from GridPythia.simulation.devices.battery import Battery
@@ -39,6 +48,8 @@ from GridPythia.simulation.devices.inverterbase import InverterBase
 logger = get_logger(__name__)
 
 _MODE_NAMES: dict[int, str] = {m.value: m.name for m in InverterMode}
+_VALID_OPTIMIZATION_INTERVALS = {1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60}
+_SECRET_MASK = "********"  # noqa: S105
 
 
 def _json_hash(payload: dict[str, Any]) -> str:
@@ -298,6 +309,245 @@ def visible_prediction_tabs(cfg: AppConfig, raw_yaml: dict[str, Any]) -> list[st
     if "weather" in raw_yaml.get("prediction", {}):
         tabs.append("tab-weather")
     return tabs
+
+
+def _normalize_soc_limit_for_yaml(limit: int | dict[float | int, int]) -> int | dict[int | float, int]:
+    """Convert SoC limits into clean, sorted YAML-native scalars or mappings."""
+    if isinstance(limit, int) and not isinstance(limit, bool):
+        return limit
+    normalized: dict[int | float, int] = {}
+    for temp, soc in sorted(limit.items(), key=lambda item: float(item[0])):
+        temp_f = float(temp)
+        key: int | float = int(temp_f) if temp_f.is_integer() else temp_f
+        normalized[key] = int(soc)
+    return normalized
+
+
+def _prepare_yaml_dict(
+    cfg: AppConfig,
+    *,
+    weather_enabled: bool,
+    redact_secrets: bool = False,
+) -> dict[str, Any]:
+    """Build a YAML-safe dictionary from *cfg* without Python-specific tags."""
+    data = cfg.model_dump(mode="python")
+
+    # Convert enum to plain string so yaml.safe_dump never emits Python tags.
+    data["server"]["update"]["mode"] = cfg.server.update.mode.value
+
+    if not weather_enabled:
+        data["prediction"].pop("weather", None)
+
+    for battery in data.get("optimization", {}).get("batteries", []):
+        battery["min_soc_percentage"] = _normalize_soc_limit_for_yaml(
+            battery["min_soc_percentage"]
+        )
+        battery["max_soc_percentage"] = _normalize_soc_limit_for_yaml(
+            battery["max_soc_percentage"]
+        )
+
+    if redact_secrets:
+        mqtt_cfg = data.get("server", {}).get("mqtt", {})
+        if mqtt_cfg.get("password"):
+            mqtt_cfg["password"] = _SECRET_MASK
+        om_cfg = data.get("prediction", {}).get("pvforecast", {}).get("openmeteo", {})
+        if om_cfg.get("api_key"):
+            om_cfg["api_key"] = _SECRET_MASK
+
+    return data
+
+
+def serialize_full_config(cfg: AppConfig, raw_yaml: dict[str, Any]) -> dict[str, Any]:
+    """Serialize *cfg* with secrets redacted and a clean YAML preview."""
+    weather_enabled = "weather" in raw_yaml.get("prediction", {})
+    has_mqtt_password = bool(cfg.server.mqtt.password)
+    has_openmeteo_api_key = bool(cfg.prediction.pvforecast.openmeteo.api_key)
+
+    config_dict = cfg.model_dump(mode="json")
+    config_dict["server"]["mqtt"]["password"] = ""
+    config_dict["prediction"]["pvforecast"]["openmeteo"]["api_key"] = ""
+
+    for battery in config_dict.get("optimization", {}).get("batteries", []):
+        battery["min_soc_percentage"] = _normalize_soc_limit_for_yaml(
+            battery["min_soc_percentage"]
+        )
+        battery["max_soc_percentage"] = _normalize_soc_limit_for_yaml(
+            battery["max_soc_percentage"]
+        )
+
+    yaml_preview = yaml.safe_dump(
+        _prepare_yaml_dict(cfg, weather_enabled=weather_enabled, redact_secrets=True),
+        sort_keys=False,
+        allow_unicode=True,
+    )
+
+    return {
+        "config": config_dict,
+        "weather_enabled": weather_enabled,
+        "has_mqtt_password": has_mqtt_password,
+        "has_openmeteo_api_key": has_openmeteo_api_key,
+        "yaml_preview": yaml_preview,
+    }
+
+
+def validate_config_update(
+    req: FullConfigUpdateRequest,
+    old_cfg: AppConfig | None = None,
+) -> tuple[AppConfig, dict[str, Any]]:
+    """Validate a full config update request and preserve existing secrets when requested."""
+    payload = copy.deepcopy(req.config)
+
+    if old_cfg is not None:
+        mqtt_dict = payload.setdefault("server", {}).setdefault("mqtt", {})
+        if req.keep_mqtt_password and not mqtt_dict.get("password"):
+            mqtt_dict["password"] = old_cfg.server.mqtt.password
+
+        om_dict = (
+            payload.setdefault("prediction", {})
+            .setdefault("pvforecast", {})
+            .setdefault("openmeteo", {})
+        )
+        if req.keep_openmeteo_api_key and not om_dict.get("api_key"):
+            om_dict["api_key"] = old_cfg.prediction.pvforecast.openmeteo.api_key
+
+    new_cfg = AppConfig.from_dict(payload)
+
+    interval = new_cfg.server.scheduler.optimization_interval_minutes
+    if interval not in _VALID_OPTIMIZATION_INTERVALS:
+        raise ValueError(
+            "server.scheduler.optimization_interval_minutes must be a divisor of 60 "
+            f"({sorted(_VALID_OPTIMIZATION_INTERVALS)}), got {interval}"
+        )
+
+    try:
+        ZoneInfo(new_cfg.server.timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Unknown IANA timezone: {new_cfg.server.timezone!r}") from exc
+
+    scheduler = new_cfg.server.scheduler
+    if scheduler.dispatch_buffer_seconds > scheduler.dispatch_buffer_max_seconds:
+        raise ValueError(
+            "server.scheduler.dispatch_buffer_seconds cannot exceed "
+            "server.scheduler.dispatch_buffer_max_seconds"
+        )
+
+    battery_ids: set[str] = set()
+    for battery in new_cfg.optimization.batteries:
+        device_id = battery.device_id.strip()
+        if not device_id:
+            raise ValueError("Battery device_id must not be empty")
+        if device_id in battery_ids:
+            raise ValueError(f"Duplicate battery device_id: {device_id!r}")
+        battery_ids.add(device_id)
+
+    inverter_ids: set[str] = set()
+    for inverter in new_cfg.optimization.inverters:
+        device_id = inverter.device_id.strip()
+        if not device_id:
+            raise ValueError("Inverter device_id must not be empty")
+        if device_id in inverter_ids:
+            raise ValueError(f"Duplicate inverter device_id: {device_id!r}")
+        inverter_ids.add(device_id)
+        if inverter.battery_id and inverter.battery_id not in battery_ids:
+            raise ValueError(
+                f"Inverter {device_id!r} references unknown battery_id {inverter.battery_id!r}"
+            )
+
+    yaml_dict = _prepare_yaml_dict(
+        new_cfg,
+        weather_enabled=req.weather_enabled,
+        redact_secrets=False,
+    )
+    return new_cfg, yaml_dict
+
+
+def _invalidate_runtime_caches() -> None:
+    """Clear all config-derived singletons and caches (including mtime guards)."""
+    state.config_cache = None
+    state.config_cache_raw = None
+    state.config_cache_mtime = -1.0
+    state.providers = None
+    state.providers_config_mtime = 0.0
+    state.optimizer = None
+    state.optimizer_config_mtime = 0.0
+    state.solution_cache = None
+    state.solution_cache_ts = None
+    clear_chart_cache()
+    clear_prediction_cache()
+    state.latest_prediction_data = None
+    state.latest_prediction_forecast_from = None
+    state.latest_prediction_chart_scope = None
+    state.latest_optimization_solution = None
+    state.latest_optimization_optimizer = None
+    state.latest_optimization_fetch_pdata = None
+    state.latest_optimization_forecast_from = None
+    state.latest_optimization_chart_scope = None
+
+
+def save_full_config(req: FullConfigUpdateRequest) -> dict[str, Any]:
+    """Validate, atomically persist, and hot-reload ``config.yaml``."""
+    old_cfg: AppConfig | None = None
+    if state.config_path.exists():
+        old_cfg, _ = load_config()
+
+    new_cfg, yaml_dict = validate_config_update(req, old_cfg=old_cfg)
+
+    restart_fields: list[str] = []
+    if old_cfg is not None:
+        if old_cfg.server.bind_host != new_cfg.server.bind_host:
+            restart_fields.append("server.bind_host")
+        if old_cfg.server.bind_port != new_cfg.server.bind_port:
+            restart_fields.append("server.bind_port")
+        if old_cfg.server.mqtt != new_cfg.server.mqtt:
+            restart_fields.append("server.mqtt")
+
+    yaml_text = yaml.safe_dump(yaml_dict, sort_keys=False, allow_unicode=True)
+
+    state.config_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state.config_path.parent,
+            delete=False,
+            suffix=".tmp",
+        ) as tmp_file:
+            tmp_file.write(yaml_text)
+            tmp_path = tmp_file.name
+        os.replace(tmp_path, state.config_path)
+    except Exception:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+    # Hot-reload optional auto-updater if settings changed.
+    if old_cfg is None or old_cfg.server.update != new_cfg.server.update:
+        if new_cfg.server.update.mode is UpdateMode.OFF:
+            state.auto_updater = None
+        else:
+            from GridPythia.services.updater import AutoUpdater  # noqa: PLC0415
+
+            state.auto_updater = AutoUpdater(
+                mode=new_cfg.server.update.mode,
+                branch=new_cfg.server.update.branch,
+                remote=new_cfg.server.update.remote,
+            )
+
+    _invalidate_runtime_caches()
+    reloaded_cfg, reloaded_raw = load_config()
+    state.coordinator.max_age_s = reloaded_cfg.server.inverter_status_max_age_s
+
+    serialized = serialize_full_config(reloaded_cfg, reloaded_raw)
+    return {
+        **serialized,
+        "status": "ok",
+        "restart_required": bool(restart_fields),
+        "restart_fields": restart_fields,
+    }
 
 
 # ── Pure builder helpers ──────────────────────────────────────────────────

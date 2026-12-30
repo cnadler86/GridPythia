@@ -133,6 +133,62 @@ class AppConfigResponse(BaseModel):
     server_timezone: str = "UTC"
 
 
+class FullConfigResponse(BaseModel):
+    """Full redacted configuration payload returned by ``GET /api/config/full``."""
+
+    config: dict[str, Any]
+    weather_enabled: bool
+    has_mqtt_password: bool
+    has_openmeteo_api_key: bool
+    yaml_preview: str
+
+
+class FullConfigUpdateRequest(BaseModel):
+    """Request body for validating or persisting the full ``config.yaml``."""
+
+    config: dict[str, Any]
+    weather_enabled: bool = False
+    keep_mqtt_password: bool = True
+    keep_openmeteo_api_key: bool = True
+
+
+class FullConfigUpdateResponse(FullConfigResponse):
+    """Response returned after persisting ``config.yaml`` via ``PUT /api/config/full``."""
+
+    status: str = "ok"
+    restart_required: bool = False
+    restart_fields: list[str] = Field(default_factory=list)
+
+
+class ConfigValidateResponse(BaseModel):
+    """Response returned by ``POST /api/config/validate``."""
+
+    valid: bool = True
+    yaml_preview: str
+
+
+class UpdateStatusResponse(BaseModel):
+    """Status returned by ``GET /api/update/status``."""
+
+    mode: str
+    branch: str
+    remote: str
+    in_progress: bool = False
+    last_check_date: str | None = None
+
+
+class UpdateRunResponse(BaseModel):
+    """Response returned by ``POST /api/update/run``."""
+
+    status: str
+    updated: bool = False
+    restarting: bool = False
+    ref: str | None = None
+    mode: str
+    branch: str
+    message: str
+
+
 # ── Prediction status response ────────────────────────────────────────────
 
 

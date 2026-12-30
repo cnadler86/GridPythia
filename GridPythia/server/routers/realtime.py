@@ -72,6 +72,13 @@ async def dashboard_ws(websocket: WebSocket) -> None:
                     },
                 }
             )
+            # ── Hydrate with vacation mode ────────────────────────────────
+            await websocket.send_json(
+                {
+                    "type": "vacation_mode_updated",
+                    "payload": {"enabled": state.vacation_mode},
+                }
+            )
         except Exception as exc:
             # non-critical – client can fall back to polling
             logger.debug("websocket hydration failed", error=str(exc))
