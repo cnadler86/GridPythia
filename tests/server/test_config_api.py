@@ -370,3 +370,11 @@ async def test_update_run_applies_and_defers_restart(
     assert synced == [True]
     assert scheduled == [1.5]
     assert state.update_in_progress is False
+
+
+def test_app_css_enforces_hidden_attribute() -> None:
+    """Shared stylesheet must keep HTML [hidden] elements hidden over display utilities."""
+    css_path = Path(__file__).resolve().parents[2] / "GridPythia" / "server" / "static" / "styles" / "app.css"
+    css = css_path.read_text(encoding="utf-8")
+    assert '[hidden]:not([hidden="until-found"])' in css
+    assert "display: none !important;" in css

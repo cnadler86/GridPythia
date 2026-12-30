@@ -1696,6 +1696,10 @@
 
 /* ── Utilities ───────────────────────────────────────────────────────────── */
 @layer utilities {
+  [hidden]:not([hidden="until-found"]) {
+    display: none !important;
+  }
+
   .visually-hidden:where(:not(:focus-within, :active)) {
     position: absolute !important;
     clip-path: inset(50%) !important;
