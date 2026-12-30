@@ -53,3 +53,51 @@ class TestMqttPlanPublish:
         )
 
         assert stitched == new_steps
+
+    def test_publish_plans_includes_soc_limits_when_present(self):
+        import json
+        from unittest.mock import MagicMock
+
+        from GridPythia.config.server import MqttConfig
+        from GridPythia.server.mqtt_gateway import MqttGateway
+
+        gw = MqttGateway(MqttConfig(enabled=True, broker="localhost"))
+        mock_client = MagicMock()
+        gw._client = mock_client
+
+        gw.publish_plans(
+            [
+                {
+                    "device_id": "inv1",
+                    "min_soc_percentage": 25,
+                    "max_soc_percentage": 95,
+                    "steps": [
+                        {
+                            "timestamp": "2026-04-29T16:00:00+00:00",
+                            "mode": 0,
+                            "mode_name": "IDLE",
+                        }
+                    ],
+                },
+                {
+                    "device_id": "inv2",
+                    "steps": [
+                        {
+                            "timestamp": "2026-04-29T16:00:00+00:00",
+                            "mode": 0,
+                            "mode_name": "IDLE",
+                        }
+                    ],
+                },
+            ],
+            dt_hours=0.25,
+        )
+
+        assert mock_client.publish.call_count == 2
+        payload1 = json.loads(mock_client.publish.call_args_list[0].args[1])
+        payload2 = json.loads(mock_client.publish.call_args_list[1].args[1])
+
+        assert payload1["min_soc_percentage"] == 25
+        assert payload1["max_soc_percentage"] == 95
+        assert "min_soc_percentage" not in payload2
+        assert "max_soc_percentage" not in payload2

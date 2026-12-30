@@ -1462,40 +1462,92 @@ class LinearOptimizer:
         prep: _PreparedInputs,
         prediction: PredictionData,
     ) -> tuple[SimulationParityReport, SimulationResult | None]:
-        sim = GridSimulation(prediction=prediction, inverters=self.inverters, home_appliances=None)
-
-        modes: dict[str, np.ndarray] = {}
-        rates: dict[str, np.ndarray] = {}
-        energy_wh: dict[str, np.ndarray] = {}
-
-        for inv in self.inverters:
-            inv_id = inv.device_id
-            plan = next((p for p in solution.inverter_plans if p.device_id == inv_id), None)
-            if plan is None:
-                modes[inv_id] = np.full(prep.T, int(InverterMode.IDLE), dtype=np.int32)
-                rates[inv_id] = np.zeros(prep.T, dtype=np.int32)
-                energy_wh[inv_id] = np.zeros(prep.T, dtype=np.float32)
-            else:
-                modes[inv_id] = np.asarray(plan.modes, dtype=np.int32)
-                rates[inv_id] = np.zeros(prep.T, dtype=np.int32)  # rates no longer in plan
-                # For DISCHARGE/ZFI modes: total inverter AC output = discharge_ac + pv_to_ac.
-                # For AC_CHARGE modes: energy drawn from grid = charge_ac_wh.
-                # For IDLE: all zeros (ignored by simulation, PV handled passively).
-                # charge and discharge are mutually exclusive per LP constraint, so summing all
-                # three is safe and gives the correct energy_wh for each mode.
-                energy_wh[inv_id] = np.asarray(
-                    plan.discharge_ac_wh + plan.pv_to_ac_wh + plan.charge_ac_wh,
-                    dtype=np.float32,
+        saved_battery_states: list[
+            tuple[Any, float, float, float, float, float, float, float]
+        ] = []
+        try:
+            for inv in self.inverters:
+                inv_id = inv.device_id
+                if inv.battery is None or inv_id not in self._soc_init_params:
+                    continue
+                bat = inv.battery
+                saved_battery_states.append(
+                    (
+                        bat,
+                        bat.min_soc_percentage,
+                        bat.max_soc_percentage,
+                        bat.min_soc_wh,
+                        bat.max_soc_wh,
+                        bat._initial_soc_wh,
+                        bat._initial_soc_percentage,
+                        bat.soc_wh,
+                    )
                 )
+                min_wh = float(self._soc_min_params[inv_id].value)
+                max_wh = float(self._soc_max_params[inv_id].value)
+                soc0 = float(self._soc_init_params[inv_id].value)
+                bat.min_soc_wh = min_wh
+                bat.max_soc_wh = max_wh
+                bat.min_soc_percentage = (min_wh / bat.capacity_wh) * 100.0
+                bat.max_soc_percentage = (max_wh / bat.capacity_wh) * 100.0
+                bat._initial_soc_wh = soc0
+                bat._initial_soc_percentage = (soc0 / bat.capacity_wh) * 100.0
+                bat._set_soc_wh_unchecked(soc0)
 
-        sim_result = sim.simulate(
-            inverter_modes=modes,
-            inverter_ac_rates=rates,
-            inverter_ac_energy_wh=energy_wh,
-            appliance_load=None,
-            start_idx=0,
-            dt=prep.dt,
-        )
+            sim = GridSimulation(
+                prediction=prediction, inverters=self.inverters, home_appliances=None
+            )
+
+            modes: dict[str, np.ndarray] = {}
+            rates: dict[str, np.ndarray] = {}
+            energy_wh: dict[str, np.ndarray] = {}
+
+            for inv in self.inverters:
+                inv_id = inv.device_id
+                plan = next((p for p in solution.inverter_plans if p.device_id == inv_id), None)
+                if plan is None:
+                    modes[inv_id] = np.full(prep.T, int(InverterMode.IDLE), dtype=np.int32)
+                    rates[inv_id] = np.zeros(prep.T, dtype=np.int32)
+                    energy_wh[inv_id] = np.zeros(prep.T, dtype=np.float32)
+                else:
+                    modes[inv_id] = np.asarray(plan.modes, dtype=np.int32)
+                    rates[inv_id] = np.zeros(prep.T, dtype=np.int32)  # rates no longer in plan
+                    # For DISCHARGE/ZFI modes: total inverter AC output = discharge_ac + pv_to_ac.
+                    # For AC_CHARGE modes: energy drawn from grid = charge_ac_wh.
+                    # For IDLE: all zeros (ignored by simulation, PV handled passively).
+                    # charge and discharge are mutually exclusive per LP constraint, so summing all
+                    # three is safe and gives the correct energy_wh for each mode.
+                    energy_wh[inv_id] = np.asarray(
+                        plan.discharge_ac_wh + plan.pv_to_ac_wh + plan.charge_ac_wh,
+                        dtype=np.float32,
+                    )
+
+            sim_result = sim.simulate(
+                inverter_modes=modes,
+                inverter_ac_rates=rates,
+                inverter_ac_energy_wh=energy_wh,
+                appliance_load=None,
+                start_idx=0,
+                dt=prep.dt,
+            )
+        finally:
+            for (
+                bat,
+                min_pct,
+                max_pct,
+                min_wh,
+                max_wh,
+                init_wh,
+                init_pct,
+                soc_wh,
+            ) in saved_battery_states:
+                bat.min_soc_percentage = min_pct
+                bat.max_soc_percentage = max_pct
+                bat.min_soc_wh = min_wh
+                bat.max_soc_wh = max_wh
+                bat._initial_soc_wh = init_wh
+                bat._initial_soc_percentage = init_pct
+                bat._set_soc_wh_unchecked(soc_wh)
         if sim_result is None:
             return (
                 SimulationParityReport(

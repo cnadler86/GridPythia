@@ -1429,3 +1429,41 @@ class TestModelInfrastructure:
         assert sol.parity_report.max_abs_grid_import_error_wh <= 5.0
         assert sol.parity_report.max_abs_feedin_error_wh <= 1e-2
         assert sol.parity_report.max_abs_cost_error_eur <= 0.02
+
+    def test_dynamic_soc_limits_simulation_parity_and_restore(self) -> None:
+        """Dynamic soc_limits lower than coldest breakpoint stay in parity and restore battery."""
+        pred = _make_prediction(
+            load_w=[250.0, 200.0],
+            price_eur_wh=[0.001, 0.0001],
+        )
+        inv = _make_boundary_inverter(
+            device_id="dyn_soc_inv",
+            zero_feed_in=True,
+            has_pv=False,
+            initial_soc_percentage=40,
+            min_soc_percentage=30,
+            max_soc_percentage=90,
+            capacity_wh=1000,
+        )
+        bat = inv.battery
+        assert bat is not None
+
+        # Allow discharging down to 15% (below static battery min_soc=30%).
+        sol = LinearOptimizer([inv]).solve(
+            pred,
+            soc={"dyn_soc_inv": 400.0},
+            soc_limits={"dyn_soc_inv": (15.0, 95.0)},
+            validate_with_simulation=True,
+        )
+
+        assert sol.parity_report is not None
+        assert sol.parity_report.ok is True
+        # Step 0 should discharge from 400 Wh down to 150 Wh (15% < static min_soc 30%).
+        assert float(np.min(sol.result.battery_wh_per_dt["dyn_soc_inv"])) == pytest.approx(
+            150.0, abs=1.0
+        )
+        # Battery attributes must be restored after validation.
+        assert bat.min_soc_percentage == pytest.approx(30.0)
+        assert bat.max_soc_percentage == pytest.approx(90.0)
+        assert bat.min_soc_wh == pytest.approx(300.0)
+        assert bat.max_soc_wh == pytest.approx(900.0)

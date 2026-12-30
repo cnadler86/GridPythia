@@ -254,12 +254,16 @@ class MqttGateway:
                 dt_hours=dt_hours,
             )
             topic = f"{self._cfg.topic_prefix}/inverters/{device_id}/plan"
-            payload = {
+            payload: dict[str, object] = {
                 "device_id": device_id,
                 "published_at": published_at,
                 "dt_hours": dt_hours,
                 "steps": effective_steps,
             }
+            if plan.get("min_soc_percentage") is not None:
+                payload["min_soc_percentage"] = int(plan["min_soc_percentage"])
+            if plan.get("max_soc_percentage") is not None:
+                payload["max_soc_percentage"] = int(plan["max_soc_percentage"])
             try:
                 self._client.publish(
                     topic,
@@ -272,6 +276,8 @@ class MqttGateway:
                     device_id=device_id,
                     steps=len(payload["steps"]),
                     prepended_current_slot=(1 if len(payload["steps"]) > len(raw_steps) else 0),
+                    min_soc_percentage=payload.get("min_soc_percentage"),
+                    max_soc_percentage=payload.get("max_soc_percentage"),
                 )
                 self._last_published_steps_by_device[device_id] = [
                     dict(step) for step in payload["steps"]

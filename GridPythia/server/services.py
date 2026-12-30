@@ -689,14 +689,27 @@ def soc_overrides_wh_for_solver(
 def soc_limits_pct_for_solver(
     optimizer: LinearOptimizer,
     coordinator: InverterCoordinator,
+    *,
+    pdata: PredictionData | None = None,
 ) -> dict[str, tuple[float, float]]:
-    """Resolve each battery's SoC limits using its latest reported temperature."""
+    """Resolve each battery's SoC limits.
+
+    Prefers the 24-hour minimum outdoor temperature from *pdata*'s weather
+    forecast, falling back to the inverter's latest reported temperature and
+    finally ``None`` (coldest breakpoint).
+    """
+    from GridPythia.optimization.runner import extract_outdoor_temperature_c  # noqa: PLC0415
+
+    outdoor_temp_c = extract_outdoor_temperature_c(pdata) if pdata is not None else None
     limits: dict[str, tuple[float, float]] = {}
     for inv in optimizer.inverters:
         if inv.battery is None:
             continue
-        inverter_state = coordinator.get_state(inv.device_id)
-        temperature_c = inverter_state.temperature_c if inverter_state is not None else None
+        if outdoor_temp_c is not None:
+            temperature_c: float | None = outdoor_temp_c
+        else:
+            inverter_state = coordinator.get_state(inv.device_id)
+            temperature_c = inverter_state.temperature_c if inverter_state is not None else None
         parameters = inv.battery.parameters
         limits[inv.device_id] = (
             parameters.min_soc_at_temperature(temperature_c),
@@ -940,6 +953,8 @@ def apply_appliance_loads(pdata: "PredictionData") -> "PredictionData":
 def inverter_plan_to_response(
     plan: Any,  # InverterPlan – avoid circular import via TYPE_CHECKING
     timestamps: list[datetime],
+    *,
+    soc_limits: tuple[float, float] | None = None,
 ) -> InverterPlanResponse:
     """Convert an *InverterPlan* + prediction timestamps into a JSON-serialisable model."""
     steps: list[InverterPlanStep] = []
@@ -960,7 +975,12 @@ def inverter_plan_to_response(
                 ),
             )
         )
-    return InverterPlanResponse(device_id=plan.device_id, steps=steps)
+    return InverterPlanResponse(
+        device_id=plan.device_id,
+        steps=steps,
+        min_soc_percentage=int(round(soc_limits[0])) if soc_limits is not None else None,
+        max_soc_percentage=int(round(soc_limits[1])) if soc_limits is not None else None,
+    )
 
 
 # ── Optimization cycle orchestration ─────────────────────────────────────
@@ -1014,7 +1034,10 @@ async def run_optimization_cycle(
         Exception:     Prediction fetch or solver error (re-raised as-is).
     """
     # Lazy imports to avoid circular import at module level
-    from GridPythia.optimization.runner import run_optimization  # noqa: PLC0415
+    from GridPythia.optimization.runner import (  # noqa: PLC0415
+        extract_outdoor_temperature_c,
+        run_optimization,
+    )
     from GridPythia.prediction.prediction import Prediction  # noqa: PLC0415
     from GridPythia.server.models import OptimizeSummary  # noqa: PLC0415
 
@@ -1043,16 +1066,18 @@ async def run_optimization_cycle(
     )
 
     # ── SoC and initial modes ─────────────────────────────────────────
-    soc_limits_pct = soc_limits_pct_for_solver(optimizer, state.coordinator)
+    # Keep raw Wh here; LinearOptimizer._update_runtime_parameters() clamps
+    # initial SoC to the weather-resolved [min_soc_wh, max_soc_wh] limits.
     soc_wh = state.coordinator.get_soc_overrides_wh(optimizer.inverters)
-    soc_wh.update(
-        soc_overrides_wh_for_solver(
-            optimizer,
-            battery_soc_overrides or {},
-            soc_limits_pct=soc_limits_pct,
-        )
-    )
-    soc_wh = cap_runtime_soc_wh_for_solver(optimizer, soc_wh, soc_limits_pct=soc_limits_pct)
+    if battery_soc_overrides:
+        for inv in optimizer.inverters:
+            if inv.battery is None or not inv.parameters.battery_id:
+                continue
+            bat_id = inv.parameters.battery_id
+            if bat_id not in battery_soc_overrides:
+                continue
+            pct = float(np.clip(float(battery_soc_overrides[bat_id]), 0.0, 100.0))
+            soc_wh[inv.device_id] = (pct / 100.0) * float(inv.battery.capacity_wh)
 
     initial_modes = state.coordinator.get_initial_modes(optimizer.inverters)
     if initial_modes_overrides:
@@ -1073,7 +1098,6 @@ async def run_optimization_cycle(
         start=start.isoformat(),
         end=end.isoformat(),
         soc_wh={k: round(v, 1) for k, v in soc_wh.items()},
-        soc_limits_pct=soc_limits_pct,
         initial_modes={k: v.name for k, v in initial_modes.items()},
     )
 
@@ -1087,7 +1111,9 @@ async def run_optimization_cycle(
             optimizer=optimizer,
             dt_hours=dt_hours,
             soc=soc_wh or None,
-            soc_limits=soc_limits_pct or None,
+            soc_limits_resolver=lambda pdata: soc_limits_pct_for_solver(
+                optimizer, state.coordinator, pdata=pdata
+            ),
             initial_modes=initial_modes or None,
             solver_opts=solver_opts,
             objective=objective,
@@ -1098,6 +1124,8 @@ async def run_optimization_cycle(
     solution = result.solution
     fetch_pdata = result.fetch_pdata
     solver_pdata = result.solver_pdata
+    resolved_soc_limits = result.soc_limits
+    outdoor_temperature_c = extract_outdoor_temperature_c(solver_pdata)
 
     # ── PV data integrity guard ───────────────────────────────────────
     pv_missing = [
@@ -1114,7 +1142,11 @@ async def run_optimization_cycle(
 
     # ── Inverter plans ────────────────────────────────────────────────
     inverter_plans = [
-        inverter_plan_to_response(plan, list(solver_pdata.timestamps))
+        inverter_plan_to_response(
+            plan,
+            list(solver_pdata.timestamps),
+            soc_limits=resolved_soc_limits.get(plan.device_id),
+        )
         for plan in solution.inverter_plans
     ]
 
@@ -1139,6 +1171,8 @@ async def run_optimization_cycle(
                     InverterPlanResponse(
                         device_id=plan.device_id,
                         steps=[InverterPlanStep(**s) for s in new_steps],
+                        min_soc_percentage=plan.min_soc_percentage,
+                        max_soc_percentage=plan.max_soc_percentage,
                     )
                 )
             inverter_plans = stitched
@@ -1231,6 +1265,8 @@ async def run_optimization_cycle(
         savings_eur=round(savings, 3),
         solver_start=result.solver_start.isoformat(),
         solver_steps=solver_pdata.steps,
+        outdoor_temperature_c=outdoor_temperature_c,
+        soc_limits_pct=resolved_soc_limits,
     )
 
     response_data: dict[str, Any] = {

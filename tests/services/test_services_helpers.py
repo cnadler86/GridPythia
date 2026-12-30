@@ -129,6 +129,56 @@ def test_temperature_soc_limits_are_resolved_per_inverter():
     assert soc_limits_pct_for_solver(optimizer, coordinator) == {"inv1": (23, 94)}
 
 
+def test_soc_limits_prefers_weather_over_inverter_temperature():
+    from GridPythia.prediction.prediction import PredictionData
+
+    inv = _make_inverter_with_battery(
+        min_soc_pct={0: 30, 20: 15},
+        max_soc_pct={0: 90, 20: 100},
+    )
+    optimizer = MagicMock()
+    optimizer.inverters = [inv]
+    coordinator = InverterCoordinator()
+    # Inverter reports warm 25 C (self-heating), but outdoor forecast dips to 0 C.
+    coordinator.update_status("inv1", soc=50, temperature_c=25)
+
+    ts = make_timestamps(datetime(2026, 1, 15, tzinfo=timezone.utc), 4, 1.0)
+    pdata = PredictionData(
+        timestamps=ts,
+        dt_hours=1.0,
+        load_wh=np.zeros(4, dtype=np.float32),
+        electricprice_eur_wh=np.zeros(4, dtype=np.float32),
+        feedintariff_eur_wh=np.zeros(4, dtype=np.float32),
+        pv_by_inverter={},
+        weather_by_channel={"temperature_c": np.array([10.0, 0.0, 5.0, 8.0], dtype=np.float32)},
+    )
+
+    assert soc_limits_pct_for_solver(optimizer, coordinator, pdata=pdata) == {"inv1": (30, 90)}
+
+
+def test_inverter_plan_to_response_includes_soc_limits():
+    from GridPythia.server.services import inverter_plan_to_response
+
+    plan = MagicMock()
+    plan.device_id = "inv1"
+    plan.steps = 1
+    plan.modes = np.array([0])
+    plan.charge_ac_wh = np.array([0.0])
+    plan.discharge_ac_wh = np.array([0.0])
+    plan.pv_to_ac_wh = np.array([0.0])
+    plan.pv_to_battery_wh = np.array([0.0])
+    plan.battery_soc_wh = np.array([2500.0])
+
+    ts = make_timestamps(datetime(2026, 1, 15, tzinfo=timezone.utc), 1, 0.25)
+    resp_with = inverter_plan_to_response(plan, ts, soc_limits=(30.0, 95.0))
+    assert resp_with.min_soc_percentage == 30
+    assert resp_with.max_soc_percentage == 95
+
+    resp_without = inverter_plan_to_response(plan, ts)
+    assert resp_without.min_soc_percentage is None
+    assert resp_without.max_soc_percentage is None
+
+
 def test_runtime_soc_override_uses_temperature_specific_limits():
     inv = _make_inverter_with_battery(capacity_wh=10000.0)
     optimizer = MagicMock()

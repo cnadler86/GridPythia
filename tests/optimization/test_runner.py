@@ -245,3 +245,96 @@ async def test_run_optimization_returns_result_dataclass():
     assert isinstance(result.fetch_pdata, PredictionData)
     assert isinstance(result.solver_pdata, PredictionData)
     assert result.solver_start.tzinfo is not None
+
+
+def test_extract_outdoor_temperature_uses_24h_min_and_ignores_non_finite():
+    from types import SimpleNamespace
+
+    from GridPythia.optimization.runner import extract_outdoor_temperature_c
+
+    start = datetime(2026, 1, 15, 0, 0, tzinfo=timezone.utc)
+    # 30 hourly steps: first 24h min is -2.0, hour 25 is -15.0 (outside 24h window).
+    temps = np.full(30, 5.0, dtype=np.float32)
+    temps[10] = -2.0
+    temps[25] = -15.0
+    pdata = PredictionData(
+        timestamps=[start + timedelta(hours=i) for i in range(30)],
+        dt_hours=1.0,
+        load_wh=np.zeros(30, dtype=np.float32),
+        electricprice_eur_wh=np.zeros(30, dtype=np.float32),
+        feedintariff_eur_wh=np.zeros(30, dtype=np.float32),
+        pv_by_inverter={},
+        weather_by_channel={"temperature_c": temps},
+    )
+    assert extract_outdoor_temperature_c(pdata, window_hours=24.0) == pytest.approx(-2.0)
+
+    # Non-finite values are ignored when constructing via duck-typed object.
+    temps_with_nan = temps.copy()
+    temps_with_nan[3] = np.nan
+    duck = SimpleNamespace(weather_by_channel={"temperature_c": temps_with_nan}, dt_hours=1.0)
+    assert extract_outdoor_temperature_c(duck, window_hours=24.0) == pytest.approx(-2.0)
+
+    # Missing weather returns None.
+    no_weather = _make_pdata(10, start, 1.0)
+    assert extract_outdoor_temperature_c(no_weather) is None
+
+    # All NaN returns None.
+    all_nan = SimpleNamespace(
+        weather_by_channel={"temperature_c": np.full(4, np.nan, dtype=np.float32)},
+        dt_hours=1.0,
+    )
+    assert extract_outdoor_temperature_c(all_nan) is None
+
+
+@pytest.mark.asyncio
+async def test_run_optimization_resolves_soc_limits_from_weather():
+    from GridPythia.config.optimization import BatteryParameters, InverterParameters
+    from GridPythia.simulation.devices.battery import Battery
+    from GridPythia.simulation.devices.inverterbase import InverterBase
+
+    dt = 1.0
+    start = datetime(2026, 7, 15, 0, 0, tzinfo=timezone.utc)
+    end = start + timedelta(hours=4)
+
+    bat = Battery(
+        BatteryParameters(
+            device_id="bat1",
+            capacity_wh=2000.0,
+            initial_soc_percentage=50.0,
+            min_soc_percentage={0: 30, 20: 15},
+            max_soc_percentage={0: 90, 20: 100},
+        )
+    )
+    inv = InverterBase(
+        InverterParameters(
+            device_id="inv1",
+            battery_id="bat1",
+            has_pv=False,
+            max_ac_charge_power_w=500.0,
+            max_ac_output_power_w=500.0,
+        ),
+        battery=bat,
+    )
+    fetch_pdata = PredictionData(
+        timestamps=[start + timedelta(hours=i) for i in range(4)],
+        dt_hours=dt,
+        load_wh=np.ones(4, dtype=np.float32) * 100.0,
+        electricprice_eur_wh=np.ones(4, dtype=np.float32) * 0.0003,
+        feedintariff_eur_wh=np.zeros(4, dtype=np.float32),
+        pv_by_inverter={},
+        weather_by_channel={"temperature_c": np.array([22.0, 20.0, 24.0, 26.0], dtype=np.float32)},
+    )
+    mock_pred = _make_mock_prediction(fetch_pdata)
+    mock_opt = _make_mock_optimizer()
+    mock_opt.inverters = [inv]
+
+    result = await run_optimization(
+        start=start,
+        end=end,
+        prediction=mock_pred,
+        optimizer=mock_opt,
+        dt_hours=dt,
+    )
+
+    assert result.soc_limits == {"inv1": (15, 100)}
+    assert mock_opt.solve.call_args.kwargs["soc_limits"] == {"inv1": (15, 100)}

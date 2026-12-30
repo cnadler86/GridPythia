@@ -239,6 +239,8 @@ class InverterPlanResponse(BaseModel):
 
     device_id: str
     steps: list[InverterPlanStep]
+    min_soc_percentage: int | None = None
+    max_soc_percentage: int | None = None
 
 
 # ── Appliance load forecast ───────────────────────────────────────────────
