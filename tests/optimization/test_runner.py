@@ -338,3 +338,30 @@ async def test_run_optimization_resolves_soc_limits_from_weather():
 
     assert result.soc_limits == {"inv1": (15, 100)}
     assert mock_opt.solve.call_args.kwargs["soc_limits"] == {"inv1": (15, 100)}
+
+
+@pytest.mark.asyncio
+async def test_run_optimization_supports_async_soc_limits_resolver():
+    dt = 1.0
+    start = datetime(2026, 7, 15, 0, 0, tzinfo=timezone.utc)
+    end = start + timedelta(hours=4)
+
+    fetch_pdata = _make_pdata(4, start, dt)
+    mock_pred = _make_mock_prediction(fetch_pdata)
+    mock_opt = _make_mock_optimizer()
+
+    async def async_resolver(pdata: PredictionData) -> dict[str, tuple[float, float]]:
+        assert pdata.steps == 4
+        return {"inv1": (20.0, 95.0)}
+
+    result = await run_optimization(
+        start=start,
+        end=end,
+        prediction=mock_pred,
+        optimizer=mock_opt,
+        dt_hours=dt,
+        soc_limits_resolver=async_resolver,
+    )
+
+    assert result.soc_limits == {"inv1": (20.0, 95.0)}
+    assert mock_opt.solve.call_args.kwargs["soc_limits"] == {"inv1": (20.0, 95.0)}

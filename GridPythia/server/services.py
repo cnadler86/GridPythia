@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from dataclasses import replace as _dc_replace
 from datetime import datetime, timezone
 from math import floor
@@ -50,6 +51,7 @@ logger = get_logger(__name__)
 _MODE_NAMES: dict[int, str] = {m.value: m.name for m in InverterMode}
 _VALID_OPTIMIZATION_INTERVALS = {1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60}
 _SECRET_MASK = "********"  # noqa: S105
+_fallback_outdoor_temp_cache: dict[tuple[float, float], tuple[float, float]] = {}
 
 
 def _json_hash(payload: dict[str, Any]) -> str:
@@ -227,6 +229,7 @@ def clear_prediction_cache() -> None:
     """Invalidate prediction result cache (called on config change)."""
     state.prediction_result_cache.clear()
     state.prediction_result_cache_ts.clear()
+    _fallback_outdoor_temp_cache.clear()
 
 
 # ── Config loader ─────────────────────────────────────────────────────────
@@ -686,21 +689,101 @@ def soc_overrides_wh_for_solver(
     return result
 
 
+def _optimizer_uses_temperature_soc_limits(optimizer: LinearOptimizer) -> bool:
+    """Return True if any battery in *optimizer* uses a temperature lookup table."""
+    return any(
+        inv.battery is not None
+        and (
+            isinstance(inv.battery.parameters.min_soc_percentage, dict)
+            or isinstance(inv.battery.parameters.max_soc_percentage, dict)
+        )
+        for inv in optimizer.inverters
+    )
+
+
+async def fetch_fallback_outdoor_temperature_c(
+    cfg: AppConfig,
+    timestamps: list[datetime],
+    *,
+    dt_hours: float,
+    window_hours: float = 24.0,
+) -> float | None:
+    """Fetch 24h minimum outdoor temperature [°C] from Open-Meteo when weather is disabled."""
+    if not timestamps:
+        return None
+
+    from GridPythia.optimization.runner import extract_min_temperature_c  # noqa: PLC0415
+    from GridPythia.prediction.registry import provider_registry  # noqa: PLC0415
+
+    cache_key = (round(float(cfg.prediction.latitude), 4), round(float(cfg.prediction.longitude), 4))
+    ttl_h = cfg.prediction.weather.cache_ttl_hours
+    ttl_s = (1.0 if ttl_h is None else float(ttl_h)) * 3600.0
+    if ttl_s > 0:
+        cached = _fallback_outdoor_temp_cache.get(cache_key)
+        if cached is not None and (time.monotonic() - cached[0]) < ttl_s:
+            return cached[1]
+
+    if dt_hours > 0 and window_hours > 0:
+        n_steps = max(1, round(window_hours / dt_hours))
+        window_ts = timestamps[:n_steps]
+    else:
+        window_ts = timestamps
+    utc_ts = [
+        ts.astimezone(timezone.utc) if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+        for ts in window_ts
+    ]
+
+    try:
+        provider = provider_registry.create_weather(
+            "OpenMeteo",
+            {"latitude": cfg.prediction.latitude, "longitude": cfg.prediction.longitude},
+        )
+        weather_data = await provider.fetch(utc_ts)
+        temp_c = extract_min_temperature_c(
+            weather_data.get("temperature_c"),
+            dt_hours=dt_hours,
+            window_hours=window_hours,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "outdoor_temperature_fallback_failed",
+            provider="OpenMeteo",
+            error=str(exc),
+        )
+        return None
+
+    if temp_c is not None:
+        if ttl_s > 0:
+            _fallback_outdoor_temp_cache[cache_key] = (time.monotonic(), temp_c)
+        logger.info(
+            "outdoor_temperature_fallback_fetched",
+            provider="OpenMeteo",
+            outdoor_temperature_c=round(temp_c, 2),
+        )
+    return temp_c
+
+
 def soc_limits_pct_for_solver(
     optimizer: LinearOptimizer,
     coordinator: InverterCoordinator,
     *,
     pdata: PredictionData | None = None,
+    outdoor_temperature_c: float | None = None,
 ) -> dict[str, tuple[float, float]]:
     """Resolve each battery's SoC limits.
 
-    Prefers the 24-hour minimum outdoor temperature from *pdata*'s weather
-    forecast, falling back to the inverter's latest reported temperature and
-    finally ``None`` (coldest breakpoint).
+    Prefers *outdoor_temperature_c*, then the 24-hour minimum outdoor
+    temperature from *pdata*'s weather forecast, falling back to the
+    inverter's latest reported temperature and finally ``None`` (coldest
+    breakpoint).
     """
     from GridPythia.optimization.runner import extract_outdoor_temperature_c  # noqa: PLC0415
 
-    outdoor_temp_c = extract_outdoor_temperature_c(pdata) if pdata is not None else None
+    outdoor_temp_c = (
+        outdoor_temperature_c
+        if outdoor_temperature_c is not None
+        else (extract_outdoor_temperature_c(pdata) if pdata is not None else None)
+    )
     limits: dict[str, tuple[float, float]] = {}
     for inv in optimizer.inverters:
         if inv.battery is None:
@@ -1102,6 +1185,25 @@ async def run_optimization_cycle(
     )
 
     # ── Core: fetch predictions + solve ──────────────────────────────
+    outdoor_temperature_c: float | None = None
+
+    async def _resolve_soc_limits(pdata: PredictionData) -> dict[str, tuple[float, float]]:
+        nonlocal outdoor_temperature_c
+        temp_c = extract_outdoor_temperature_c(pdata)
+        if temp_c is None and _optimizer_uses_temperature_soc_limits(optimizer):
+            temp_c = await fetch_fallback_outdoor_temperature_c(
+                cfg,
+                list(pdata.timestamps),
+                dt_hours=pdata.dt_hours,
+            )
+        outdoor_temperature_c = temp_c
+        return soc_limits_pct_for_solver(
+            optimizer,
+            state.coordinator,
+            pdata=pdata,
+            outdoor_temperature_c=temp_c,
+        )
+
     prediction = Prediction(setup)
     async with state.get_optimizer_lock():
         result = await run_optimization(
@@ -1111,9 +1213,7 @@ async def run_optimization_cycle(
             optimizer=optimizer,
             dt_hours=dt_hours,
             soc=soc_wh or None,
-            soc_limits_resolver=lambda pdata: soc_limits_pct_for_solver(
-                optimizer, state.coordinator, pdata=pdata
-            ),
+            soc_limits_resolver=_resolve_soc_limits,
             initial_modes=initial_modes or None,
             solver_opts=solver_opts,
             objective=objective,
@@ -1125,7 +1225,6 @@ async def run_optimization_cycle(
     fetch_pdata = result.fetch_pdata
     solver_pdata = result.solver_pdata
     resolved_soc_limits = result.soc_limits
-    outdoor_temperature_c = extract_outdoor_temperature_c(solver_pdata)
 
     # ── PV data integrity guard ───────────────────────────────────────
     pv_missing = [

@@ -22,7 +22,8 @@ Usage example::
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+import inspect
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -60,6 +61,25 @@ class OptimizationResult:
     soc_limits: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
+def extract_min_temperature_c(
+    temperature_c: Any,
+    *,
+    dt_hours: float,
+    window_hours: float = 24.0,
+) -> float | None:
+    """Return the minimum finite temperature [°C] over the first *window_hours*."""
+    if temperature_c is None or len(temperature_c) == 0:
+        return None
+    arr = np.asarray(temperature_c, dtype=float).ravel()
+    if dt_hours > 0 and window_hours > 0:
+        n_steps = max(1, round(window_hours / dt_hours))
+        arr = arr[:n_steps]
+    finite = arr[np.isfinite(arr)]
+    if finite.size == 0:
+        return None
+    return float(np.min(finite))
+
+
 def extract_outdoor_temperature_c(
     pdata: PredictionData,
     *,
@@ -72,17 +92,11 @@ def extract_outdoor_temperature_c(
     proactively ahead of cold nights.  Returns ``None`` if no finite weather
     temperature is available.
     """
-    temp = pdata.weather_by_channel.get("temperature_c")
-    if temp is None or len(temp) == 0:
-        return None
-    arr = np.asarray(temp, dtype=float).ravel()
-    if pdata.dt_hours > 0 and window_hours > 0:
-        n_steps = max(1, round(window_hours / pdata.dt_hours))
-        arr = arr[:n_steps]
-    finite = arr[np.isfinite(arr)]
-    if finite.size == 0:
-        return None
-    return float(np.min(finite))
+    return extract_min_temperature_c(
+        pdata.weather_by_channel.get("temperature_c"),
+        dt_hours=pdata.dt_hours,
+        window_hours=window_hours,
+    )
 
 
 async def run_optimization(
@@ -94,7 +108,11 @@ async def run_optimization(
     *,
     soc: Mapping[str, float] | None = None,
     soc_limits: Mapping[str, tuple[float, float]] | None = None,
-    soc_limits_resolver: Callable[[PredictionData], Mapping[str, tuple[float, float]]] | None = None,
+    soc_limits_resolver: Callable[
+        [PredictionData],
+        Mapping[str, tuple[float, float]] | Awaitable[Mapping[str, tuple[float, float]]],
+    ]
+    | None = None,
     initial_modes: Mapping[str, InverterMode | int] | None = None,
     solver_opts: Mapping[str, Any] | None = None,
     objective: OptimizationObjective | None = None,
@@ -173,7 +191,10 @@ async def run_optimization(
     if soc_limits is not None:
         resolved_soc_limits = dict(soc_limits)
     elif soc_limits_resolver is not None:
-        resolved_soc_limits = dict(soc_limits_resolver(solver_pdata))
+        raw_limits = soc_limits_resolver(solver_pdata)
+        if inspect.isawaitable(raw_limits):
+            raw_limits = await raw_limits
+        resolved_soc_limits = dict(raw_limits)
     else:
         resolved_soc_limits = {}
         for inv in optimizer.inverters:

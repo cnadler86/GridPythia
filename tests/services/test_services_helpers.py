@@ -179,6 +179,75 @@ def test_inverter_plan_to_response_includes_soc_limits():
     assert resp_without.max_soc_percentage is None
 
 
+def test_soc_limits_accepts_explicit_outdoor_temperature_override():
+    inv = _make_inverter_with_battery(
+        min_soc_pct={0: 30, 20: 15},
+        max_soc_pct={0: 90, 20: 100},
+    )
+    optimizer = MagicMock()
+    optimizer.inverters = [inv]
+    coordinator = InverterCoordinator()
+    coordinator.update_status("inv1", soc=50, temperature_c=25)
+
+    assert soc_limits_pct_for_solver(
+        optimizer, coordinator, outdoor_temperature_c=0.0
+    ) == {"inv1": (30, 90)}
+
+
+def test_optimizer_uses_temperature_soc_limits():
+    from GridPythia.server.services import _optimizer_uses_temperature_soc_limits
+
+    opt_static = MagicMock()
+    opt_static.inverters = [_make_inverter_with_battery(min_soc_pct=30, max_soc_pct=100)]
+    assert _optimizer_uses_temperature_soc_limits(opt_static) is False
+
+    opt_dynamic = MagicMock()
+    opt_dynamic.inverters = [
+        _make_inverter_with_battery(min_soc_pct={0: 30, 20: 15}, max_soc_pct=100)
+    ]
+    assert _optimizer_uses_temperature_soc_limits(opt_dynamic) is True
+
+
+@pytest.mark.asyncio
+async def test_fetch_fallback_outdoor_temperature_caches_and_handles_errors():
+    from unittest.mock import AsyncMock
+
+    from GridPythia.config import AppConfig
+    from GridPythia.server.services import (
+        clear_prediction_cache,
+        fetch_fallback_outdoor_temperature_c,
+    )
+
+    clear_prediction_cache()
+    cfg = AppConfig()
+    ts = make_timestamps(datetime(2026, 1, 15, tzinfo=timezone.utc), 4, 1.0)
+
+    mock_provider = MagicMock()
+    mock_provider.fetch = AsyncMock(
+        return_value={"temperature_c": np.array([4.0, -1.5, 2.0, 3.0], dtype=np.float32)}
+    )
+
+    with patch(
+        "GridPythia.prediction.registry.provider_registry.create_weather",
+        return_value=mock_provider,
+    ) as create_weather:
+        temp1 = await fetch_fallback_outdoor_temperature_c(cfg, ts, dt_hours=1.0)
+        temp2 = await fetch_fallback_outdoor_temperature_c(cfg, ts, dt_hours=1.0)
+        assert temp1 == pytest.approx(-1.5)
+        assert temp2 == pytest.approx(-1.5)
+        assert create_weather.call_count == 1
+        assert mock_provider.fetch.call_count == 1
+
+        # Clearing cache triggers a fresh fetch; network errors return None gracefully.
+        clear_prediction_cache()
+        mock_provider.fetch = AsyncMock(side_effect=RuntimeError("offline"))
+        temp3 = await fetch_fallback_outdoor_temperature_c(cfg, ts, dt_hours=1.0)
+        assert temp3 is None
+        assert create_weather.call_count == 2
+
+    clear_prediction_cache()
+
+
 def test_runtime_soc_override_uses_temperature_specific_limits():
     inv = _make_inverter_with_battery(capacity_wh=10000.0)
     optimizer = MagicMock()
